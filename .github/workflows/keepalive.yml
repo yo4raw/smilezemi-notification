@@ -2,11 +2,11 @@ name: Keepalive
 
 # 公開リポジトリでは60日間リポジトリに活動がないと GitHub が schedule ワークフローを
 # 自動無効化する。このリポジトリの通知はすべて schedule 駆動なので、無効化されると
-# 通知システム全体が止まる。月2回の起動で「活動」を作り、無効化を未然に防ぐ。
+# 通知システム全体が止まる。毎週の起動で「活動」を作り、無効化を未然に防ぐ。
 #
 # 2つの手段:
-# 1. 最終 push から45日以上経っていたら空コミットを push する(60日の猶予のうち
-#    2回チャンスがあり、cron が1回落ちても耐える)。GITHUB_TOKEN の push は新規の
+# 1. main の最終コミットから30日以上経っていたら空コミットを push する(60日の猶予のうち
+#    最低4回チャンスがあり、cron が連続で落ちても耐える)。GITHUB_TOKEN の push は新規の
 #    workflow 実行を起こさないが「リポジトリの活動」としてはカウントされる。
 # 2. 万が一無効化された場合に備え、disabled_inactivity 状態のワークフローを
 #    API で再有効化する(手動無効化 disabled_manually は意図を尊重して触らない)。
@@ -14,12 +14,22 @@ name: Keepalive
 #    以降の起動で他のワークフローも復旧する。
 
 on:
-  # 毎月1日と15日の UTC 03:35 (JST 12:35)。毎時0分は混雑し遅延が最大化しやすいため避ける。
+  # 毎週月曜の UTC 03:35 (JST 12:35)。毎時0分は混雑し遅延が最大化しやすいため避ける。
   schedule:
-    - cron: '35 3 1,15 * *'
+    - cron: '35 3 * * 1'
 
   # 手動実行で即座に活動を作りたい場合・復旧確認用
   workflow_dispatch:
+    inputs:
+      force:
+        description: '30日未満でも強制的に空コミットを push する'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
 
 jobs:
   keepalive:
@@ -30,34 +40,36 @@ jobs:
       actions: write    # 無効化されたワークフローの再有効化に必要
 
     steps:
-      - name: リポジトリをチェックアウト
+      - name: main ブランチをチェックアウト
         uses: actions/checkout@v7
+        with:
+          ref: main
 
-      - name: 45日以上無活動なら空コミットをpush
+      - name: 30日以上無活動なら main に空コミットをpush
         env:
-          GH_TOKEN: ${{ github.token }}
+          FORCE_COMMIT: ${{ inputs.force }}
         run: |
-          pushed_at=$(gh api "repos/${{ github.repository }}" --jq '.pushed_at')
-          pushed_epoch=$(date -d "$pushed_at" +%s)
+          last_commit_epoch=$(git log -1 --format=%ct)
+          last_commit_iso=$(git log -1 --format=%cI)
           now_epoch=$(date +%s)
-          days=$(( (now_epoch - pushed_epoch) / 86400 ))
-          echo "最終push: ${pushed_at} (${days}日前)"
+          days=$(( (now_epoch - last_commit_epoch) / 86400 ))
+          echo "main 最終コミット: ${last_commit_iso} (${days}日前)"
 
-          if [ "$days" -lt 45 ]; then
-            echo "45日未満のため空コミットはスキップします"
+          if [ "$FORCE_COMMIT" != "true" ] && [ "$days" -lt 30 ]; then
+            echo "30日未満のため空コミットはスキップします"
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --allow-empty -m "chore: keepalive (最終pushから${days}日経過) [skip ci]"
+          git commit --allow-empty -m "chore: keepalive (main最終更新から${days}日経過) [skip ci]"
           git push origin HEAD:main
 
       - name: 無活動で無効化されたワークフローを再有効化
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          disabled=$(gh api "repos/${{ github.repository }}/actions/workflows" \
+          disabled=$(gh api --paginate "repos/${{ github.repository }}/actions/workflows" \
             --jq '.workflows[] | select(.state == "disabled_inactivity") | .id')
 
           if [ -z "$disabled" ]; then
