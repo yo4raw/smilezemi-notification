@@ -18,7 +18,6 @@ const MAX_LISTED_COURSES = 10;
 
 // 学習件数がしきい値に届かないときに出す警告文言。
 // 夜通知(today)は当日中に挽回できるため励まし、朝通知(past)は前日確定の結果報告なので過去形にする。
-// 残り件数だけを出すため、コース別の単位ラベル(学習/講座)は使わない。
 const MISSION_WARNING_STYLES = {
   today: remaining => `🚨🚨 あと${remaining}件! がんばろう! 🚨🚨`,
   past: remaining => `😢😢 あと${remaining}件たりなかった… 😢😢`
@@ -139,13 +138,13 @@ async function attemptSendNotification(requestBody, accessToken, timeoutMs = 100
 /**
  * 詳細データをLINE通知用のメッセージにフォーマット
  *
- * @param {Array<{userName: string, course?: string, studyItemCount?: number, missionCount?: number, studyTime?: {hours: number, minutes: number}, missions?: Array<{name: string, score: number, isMission?: boolean, correctAnswers?: number|null, questionCount?: number|null}>, dataReliable?: boolean}>} userData - ユーザーデータ配列
+ * @param {Array<{userName: string, studyItemCount?: number, missionCount?: number, studyTime?: {hours: number, minutes: number}, missions?: Array<{name: string, score: number, isMission?: boolean, correctAnswers?: number|null, questionCount?: number|null}>, dataReliable?: boolean}>} userData - ユーザーデータ配列
  * @param {object} [options] - 表示オプション
  * @param {string|null} [options.dateLabel=null] - ヘッダの日付ラベル(「昨日(MM/DD)」等)
  * @param {boolean} [options.showNoStudyWarning=false] - 完全未学習の日に「学習していません」を出すか(朝通知は true)
  * @param {boolean} [options.showStudyTime=true] - 勉強時間行を表示するか(夜通知は false)
  * @param {Object<string, string>|null} [options.streaks=null] - ユーザー名→ストリーク表示行
- * @param {{elementary: number, juniorHigh: number}|null} [options.missionWarningThresholds=null] - コース別の未達警告しきい値
+ * @param {number|null} [options.missionWarningThreshold=null] - 未達警告しきい値(学習件数)
  * @param {'today'|'past'} [options.missionWarningStyle='past'] - 未達警告の文言(夜通知は 'today')
  * @param {string[]|null} [options.exemptUserNames=null] - 免除日のユーザー名。未達警告を出さない
  * @param {boolean} [options.showExemptNotice=false] - 免除ユーザーに「おやすみ」行を出すか(夜通知は true)
@@ -157,7 +156,7 @@ function formatDetailedMessage(userData, options = {}) {
     showNoStudyWarning = false,
     showStudyTime = true,
     streaks = null,
-    missionWarningThresholds = null,
+    missionWarningThreshold = null,
     missionWarningStyle = 'past',
     exemptUserNames = null,
     showExemptNotice = false
@@ -196,12 +195,6 @@ function formatDetailedMessage(userData, options = {}) {
       message += `⏱️ 勉強時間: ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}\n`;
     }
 
-    const isJuniorHigh = user.course === 'juniorHigh';
-    const scoreUnit = isJuniorHigh ? '%' : '点';
-    const detailLabel = isJuniorHigh ? '学習詳細' : 'ミッション詳細';
-    // 中学生コースはミッション以外の自主学習概念がないため件数行も「講座」表記にする
-    const unitLabel = isJuniorHigh ? '講座' : '学習';
-
     const missions = user.missions ?? [];
     const noStudyDay = showNoStudyWarning && hours === 0 && minutes === 0 && missions.length === 0;
 
@@ -212,29 +205,26 @@ function formatDetailedMessage(userData, options = {}) {
 
     if (!noStudyDay && studyItemCount > 0) {
       message += selfStudyCount > 0
-        ? `✅ ${unitLabel}${studyItemCount}件（ミッション${missionOnlyCount}・自主${selfStudyCount}）\n`
-        : `✅ ${unitLabel}${studyItemCount}件\n`;
+        ? `✅ 学習${studyItemCount}件（ミッション${missionOnlyCount}・自主${selfStudyCount}）\n`
+        : `✅ 学習${studyItemCount}件\n`;
     }
 
-    // 完了数未達の警告(コース別しきい値)。免除日(おやすみ)のユーザーには出さない
-    const warnThreshold = missionWarningThresholds
-      ? (isJuniorHigh ? missionWarningThresholds.juniorHigh : missionWarningThresholds.elementary)
-      : null;
+    // 完了数未達の警告。免除日(おやすみ)のユーザーには出さない
     const isExempt = Array.isArray(exemptUserNames) && exemptUserNames.includes(user.userName);
 
     if (isExempt) {
       if (showExemptNotice) {
         message += `${EXEMPT_NOTICE}\n`;
       }
-    } else if (warnThreshold && user.dataReliable !== false && !noStudyDay && studyItemCount < warnThreshold) {
-      message += `${formatWarning(warnThreshold - studyItemCount)}\n`;
+    } else if (missionWarningThreshold && user.dataReliable !== false && !noStudyDay && studyItemCount < missionWarningThreshold) {
+      message += `${formatWarning(missionWarningThreshold - studyItemCount)}\n`;
     }
 
     // ミッション詳細（朝通知では未学習の場合に警告文言のみ表示）
     if (noStudyDay && user.dataReliable !== false) {
       message += '⚠️ 昨日は学習していません\n';
     } else if (missions.length > 0) {
-      message += `\n📋 ${detailLabel}:\n`;
+      message += '\n📋 ミッション詳細:\n';
 
       // 同名講座を集約（最初の点数→最後の点数）
       const groups = new Map();
@@ -252,10 +242,10 @@ function formatDetailedMessage(userData, options = {}) {
           // 正答数タイプ(9/10 等)は点数ではないので、そのまま分数表記で出す
           scoreDisplay = `${last.correctAnswers ?? 0}/${last.questionCount}`;
         } else if (group.length > 1 && first.score !== last.score) {
-          scoreDisplay = `${first.score}→${last.score}${scoreUnit}`;
+          scoreDisplay = `${first.score}→${last.score}点`;
           changeIcon = last.score > first.score ? ' 📈' : ' 📉';
         } else {
-          scoreDisplay = `${last.score}${scoreUnit}`;
+          scoreDisplay = `${last.score}点`;
         }
 
         // 同名グループが全て自主学習のときだけ（自主）を付ける
@@ -268,7 +258,7 @@ function formatDetailedMessage(userData, options = {}) {
         message += `  ・ほか${entries.length - MAX_LISTED_COURSES}件\n`;
       }
     } else {
-      message += `\n📋 ${detailLabel}なし\n`;
+      message += '\n📋 ミッション詳細なし\n';
     }
 
     // ユーザー間のセパレータ（最後のユーザー以外）

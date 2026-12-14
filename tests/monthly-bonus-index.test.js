@@ -29,14 +29,19 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
 
   const defaultStreakUsers = {
     'じろう': { streak: 12, grace: 3, bonus: 2, course: 'elementary', lastConfirmedDate: '2026-07-31' },
-    'はなこ': { streak: 5, grace: 1, bonus: 0, course: 'juniorHigh', lastConfirmedDate: '2026-07-31' }
+    'はなこ': { streak: 5, grace: 1, bonus: 0, course: 'elementary', lastConfirmedDate: '2026-07-31' },
+    'たろう': { streak: 20, grace: 3, bonus: 5, course: 'juniorHigh', lastConfirmedDate: '2026-07-31' }
   };
 
   function fakeSettleBonuses(streakUsers) {
     const settled = {};
     const settlements = [];
     Object.entries(streakUsers).forEach(([userName, state]) => {
-      settlements.push({ userName, bonus: state.bonus ?? 0, course: state.course });
+      if (state.course === 'juniorHigh') {
+        settled[userName] = state;
+        return;
+      }
+      settlements.push({ userName, bonus: state.bonus ?? 0 });
       settled[userName] = { ...state, bonus: 0 };
     });
     return { streakUsers: settled, settlements };
@@ -112,7 +117,7 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
   });
 
   describe('main() - 清算フロー', () => {
-    it('正常系: 全ユーザーのボーナスを月ラベル付きで通知する(0ポイントの子も含む)', async () => {
+    it('正常系: 小学生コースのボーナスを月ラベル付きで通知し、中学生コースは除外する(0ポイントの子も含む)', async () => {
       const result = await mainModule.main();
 
       assert.strictEqual(result.success, true);
@@ -126,10 +131,11 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
       assert.match(message, /💰 ボーナスポイント清算\(\d+月分\)/, '月ラベルが含まれること');
       assert.match(message, /じろう: 2ポイント/, 'ボーナスありの子が表示されること');
       assert.match(message, /はなこ: 0ポイント/, '0ポイントの子も表示されること');
+      assert.doesNotMatch(message, /たろう/, '中学生コースは清算通知から除外されること');
       assert.match(message, /お小遣いとして支給/, '支給の案内が含まれること');
     });
 
-    it('正常系: 送信成功後にボーナスを0にリセットして保存する', async () => {
+    it('正常系: 送信成功後に小学生コースのボーナスを0にリセットして保存し、中学生コースは触らない', async () => {
       await mainModule.main();
 
       const saveCalls = callLog.filter(c => c.type === 'saveStreakData');
@@ -137,6 +143,7 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
       const saved = saveCalls[0].users;
       assert.strictEqual(saved['じろう'].bonus, 0, 'ボーナスがリセットされること');
       assert.strictEqual(saved['じろう'].streak, 12, 'ストリークは変わらないこと');
+      assert.strictEqual(saved['たろう'].bonus, 5, '中学生コースの既存ボーナスは変更されないこと');
     });
 
     it('異常系: 送信失敗時はリセット保存せず終了コード1(清算持ち越し)', async () => {
@@ -293,59 +300,7 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
   });
 
   describe('formatMonthlyBonusMessage - 金額表示', () => {
-    it('小学生コースは1ポイント30円で換算する', () => {
-      const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'はなこ', bonus: 2, course: 'elementary' }],
-        '7月'
-      );
-
-      assert.match(message, /👤 はなこ: 2ポイント × ¥30 → ¥60/);
-    });
-
-    it('中学生コースは1ポイント50円で換算する', () => {
-      const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'たろう', bonus: 3, course: 'juniorHigh' }],
-        '7月'
-      );
-
-      assert.match(message, /👤 たろう: 3ポイント × ¥50 → ¥150/);
-    });
-
-    it('0ポイントのユーザーも0円として表示する', () => {
-      const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'じろう', bonus: 0, course: 'elementary' }],
-        '7月'
-      );
-
-      assert.match(message, /👤 じろう: 0ポイント × ¥30 → ¥0/);
-    });
-
-    it('合計行に全ユーザーの金額の合算を出す(コース混在)', () => {
-      const message = mainModule.formatMonthlyBonusMessage(
-        [
-          { userName: 'たろう', bonus: 3, course: 'juniorHigh' },
-          { userName: 'はなこ', bonus: 2, course: 'elementary' },
-          { userName: 'じろう', bonus: 0, course: 'elementary' }
-        ],
-        '7月'
-      );
-
-      // 3×50 + 2×30 + 0×30 = 210
-      assert.match(message, /合計: ¥210/);
-    });
-
-    it('4桁の金額は3桁区切りで表示する', () => {
-      const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'たろう', bonus: 31, course: 'juniorHigh' }],
-        '7月'
-      );
-
-      // 31×50 = 1550
-      assert.match(message, /31ポイント × ¥50 → ¥1,550/);
-      assert.match(message, /合計: ¥1,550/);
-    });
-
-    it('course が未設定のユーザーは小学生単価(¥30)で換算する', () => {
+    it('1ポイント30円で換算する', () => {
       const message = mainModule.formatMonthlyBonusMessage(
         [{ userName: 'はなこ', bonus: 2 }],
         '7月'
@@ -354,22 +309,38 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
       assert.match(message, /👤 はなこ: 2ポイント × ¥30 → ¥60/);
     });
 
-    it('未知の course 値も小学生単価(¥30)で換算する(支給を止めない)', () => {
+    it('0ポイントのユーザーも0円として表示する', () => {
       const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'やまだ', bonus: 2, course: 'highSchool' }],
+        [{ userName: 'じろう', bonus: 0 }],
         '7月'
       );
 
-      assert.match(message, /👤 やまだ: 2ポイント × ¥30 → ¥60/);
+      assert.match(message, /👤 じろう: 0ポイント × ¥30 → ¥0/);
     });
 
-    it('表示名にコース名が含まれていても単価は course で決まる', () => {
+    it('合計行に全ユーザーの金額の合算を出す', () => {
       const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'たろう (小学生コース)', bonus: 2, course: 'juniorHigh' }],
+        [
+          { userName: 'はなこ', bonus: 2 },
+          { userName: 'じろう', bonus: 3 },
+          { userName: 'さぶろう', bonus: 0 }
+        ],
         '7月'
       );
 
-      assert.match(message, /2ポイント × ¥50 → ¥100/, '名前の文字列マッチに戻っていないこと');
+      // 2×30 + 3×30 + 0×30 = 150
+      assert.match(message, /合計: ¥150/);
+    });
+
+    it('4桁の金額は3桁区切りで表示する', () => {
+      const message = mainModule.formatMonthlyBonusMessage(
+        [{ userName: 'はなこ', bonus: 35 }],
+        '7月'
+      );
+
+      // 35×30 = 1050
+      assert.match(message, /35ポイント × ¥30 → ¥1,050/);
+      assert.match(message, /合計: ¥1,050/);
     });
 
     it('対象ユーザーが0人なら合計行を出さない', () => {
@@ -381,7 +352,7 @@ describe('月次ボーナス清算 (src/monthly-bonus-index.js)', () => {
 
     it('支給の案内文と月ラベルは従来どおり残る', () => {
       const message = mainModule.formatMonthlyBonusMessage(
-        [{ userName: 'はなこ', bonus: 2, course: 'elementary' }],
+        [{ userName: 'はなこ', bonus: 2 }],
         '7月'
       );
 

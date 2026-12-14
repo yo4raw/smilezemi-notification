@@ -10,7 +10,7 @@
  *       streak: number,                 // 確定済み連続学習日数(リプレイの導出値)
  *       grace: number,                  // おたすけ残数 (0〜3、リプレイの導出値)
  *       bonus: number,                  // ボーナスポイント (月次清算で0にリセット。リプレイ対象外)
- *       course: string|undefined,       // 'elementary' | 'juniorHigh'。月次清算の単価判定に使う。未設定は elementary 扱い
+ *       course: string|undefined,       // 'elementary' | 'juniorHigh'。月次清算で中学生コースを除外する判定に使う
  *       lastConfirmedDate: string|null, // 最後に確定判定した日 (YYYY-MM-DD, JST)
  *       exemptDates: string[],          // 免除日 (YYYY-MM-DD)。未来・過去を問わない
  *       history: {                      // 判定対象日 → その日に学習が成立したか。保持は90日
@@ -40,8 +40,7 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 // ストリーク更新(カウント+1)に必要な完了数。変更時はここだけ書き換える
 const STREAK_REQUIREMENTS = {
-  elementaryMissions: 4, // 小学生コース: 完了ミッション数
-  juniorHighCourses: 3   // 中学生コース: 完了講座数。曜日によらず一律
+  elementaryMissions: 4 // 小学生コース: 完了学習件数(ミッション+自主学習)
 };
 
 /**
@@ -328,18 +327,25 @@ function collapseHistory(state) {
 }
 
 /**
- * 月次清算: 全ユーザーのボーナスを0にした新しいマップと清算リストを返す(純粋関数)
+ * 月次清算: 小学生コースのユーザーのボーナスを0にした新しいマップと清算リストを返す(純粋関数)
+ *
+ * 中学生コース(course === 'juniorHigh')は監視対象外のため清算リストから除外し、
+ * 既存レコードをそのまま保持する。
  *
  * @param {object} streakUsers - userName → state のマップ
- * @returns {{streakUsers: object, settlements: Array<{userName: string, bonus: number, course: ('elementary'|'juniorHigh'|undefined)}>}}
+ * @returns {{streakUsers: object, settlements: Array<{userName: string, bonus: number}>}}
  */
 function settleBonuses(streakUsers) {
   const settled = {};
   const settlements = [];
 
   Object.entries(streakUsers).forEach(([userName, state]) => {
-    // course は月次清算がポイント単価を決めるために使う(未設定は呼び出し側で小学生扱い)
-    settlements.push({ userName, bonus: state.bonus ?? 0, course: state.course });
+    if (state.course === 'juniorHigh') {
+      settled[userName] = state;
+      return;
+    }
+
+    settlements.push({ userName, bonus: state.bonus ?? 0 });
     settled[userName] = { ...state, bonus: 0 };
   });
 
@@ -371,7 +377,6 @@ function updateStreaks(streakUsers, users, dateString, options = {}) {
       : confirmDayWithHistory(current, dateString, studied);
 
     // course は学習判定と無関係にクロール結果から分かる情報なので、確定の有無によらず保存する。
-    // 月次清算(src/monthly-bonus-index.js)がポイント単価を決めるために使う
     const course = user.course || current.course;
     const state = course && confirmed.course !== course ? { ...confirmed, course } : confirmed;
 
@@ -380,44 +385,6 @@ function updateStreaks(streakUsers, users, dateString, options = {}) {
   });
 
   return { streakUsers: updated, results };
-}
-
-/**
- * コースのしきい値(ストリーク成立に必要な完了数)を返す(純粋関数)
- * @param {'elementary'|'juniorHigh'|undefined} course
- * @returns {number}
- */
-function getRequirementForCourse(course) {
-  return course === 'juniorHigh'
-    ? STREAK_REQUIREMENTS.juniorHighCourses
-    : STREAK_REQUIREMENTS.elementaryMissions;
-}
-
-/**
- * コース別にしきい値を切り替えて確定判定を適用する(純粋関数、入力は変更しない)
- * user.course で elementary / juniorHigh に分割し、それぞれのしきい値で updateStreaks を連鎖適用する
- *
- * @param {object} streakUsers - userName → state のマップ
- * @param {Array} users - 判定対象日のクロール済みユーザーデータ(course フィールド付き)
- * @param {string} dateString - 判定対象日 (YYYY-MM-DD)
- * @returns {{streakUsers: object, results: Array<{userName: string, state: object, event: string}>}}
- */
-function updateStreaksByCourse(streakUsers, users, dateString) {
-  let current = streakUsers;
-  const results = [];
-
-  for (const course of ['elementary', 'juniorHigh']) {
-    const courseUsers = users.filter(user => (user.course || 'elementary') === course);
-    if (courseUsers.length === 0) continue;
-
-    const updateResult = updateStreaks(current, courseUsers, dateString, {
-      minCompletedMissions: getRequirementForCourse(course)
-    });
-    current = updateResult.streakUsers;
-    results.push(...updateResult.results);
-  }
-
-  return { streakUsers: current, results };
 }
 
 /**
@@ -544,9 +511,7 @@ module.exports = {
   collapseHistory,
   GRACE_INITIAL,
   STREAK_REQUIREMENTS,
-  getRequirementForCourse,
   updateStreaks,
-  updateStreaksByCourse,
   formatStreakInfo,
   settleBonuses,
   loadStreakData,

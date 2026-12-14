@@ -249,30 +249,25 @@ async function checkCourseSelection(page) {
 }
 
 /**
- * コースを選択する
+ * 小学生コースを選択する
  * @private
  */
-async function selectCourse(page, courseName) {
+async function selectElementaryCourse(page) {
   try {
     const { courseSelection } = selectors;
 
-    console.log(`  📚 コース選択: ${courseName}`);
+    console.log('  📚 コース選択: 小学生コース');
 
-    const courseSelector = { '中学生コース': courseSelection.juniorHighSchool, '小学生コース': courseSelection.elementarySchool }[courseName];
-    if (!courseSelector) {
-      return { success: false, error: `不明なコース名: ${courseName}` };
-    }
-
-    const courseLocator = page.locator(courseSelector).first();
+    const courseLocator = page.locator(courseSelection.elementarySchool).first();
     if (!(await courseLocator.isVisible({ timeout: 5000 }).catch(() => false))) {
-      return { success: false, error: `コース "${courseName}" が見つかりません` };
+      return { success: false, error: 'コース "小学生コース" が見つかりません' };
     }
 
     await courseLocator.click();
     await page.waitForTimeout(3000);
     await page.waitForLoadState('networkidle').catch(() => {});
 
-    console.log(`  ✅ ${courseName}を選択しました`);
+    console.log('  ✅ 小学生コースを選択しました');
     return { success: true };
   } catch (error) {
     return {
@@ -366,64 +361,12 @@ async function switchToUser(page, userName) {
 }
 
 /**
- * コース選択画面に戻る（サイドバーから同じユーザーを再選択）
- * @private
- */
-async function returnToCourseSelection(page, userName) {
-  try {
-    console.log(`    🔙 コース選択画面に戻ります...`);
-
-    await closeSidebarIfOpen(page);
-
-    const { opened } = await openSidebar(page);
-    if (!opened) {
-      return { success: false, error: 'サイドバーを開くことができませんでした' };
-    }
-    console.log(`    ✅ サイドバーが開きました`);
-
-    const targetElement = await findSidebarUserElement(page, userName);
-    if (!targetElement) {
-      return { success: false, error: `サイドバー内にユーザー "${maskName(userName)}" が見つかりません` };
-    }
-
-    // 同じユーザーを再度クリックするとコース選択画面に戻る
-    await targetElement.click();
-    await page.waitForTimeout(3000);
-    await page.waitForLoadState('networkidle').catch(() => {});
-
-    // コース選択ボタンの表示を待つ（checkCourseSelection は即時判定のため事前に待機）
-    await Promise.race([selectors.courseSelection.juniorHighSchool, selectors.courseSelection.elementarySchool].map(selector =>
-      page.waitForSelector(selector, {
-        state: 'visible',
-        timeout: selectors.waitStrategies.courseSelectionAppearTimeout
-      }).catch(() => {})
-    ));
-
-    if ((await checkCourseSelection(page)).hasCourseSelection) {
-      console.log(`    ✅ コース選択画面に戻りました`);
-      return { success: true };
-    }
-
-    return { success: false, error: 'コース選択画面が表示されませんでした' };
-
-  } catch (error) {
-    return {
-      success: false,
-      error: `コース選択画面への復帰エラー: ${error.message}`
-    };
-  }
-}
-
-/**
- * 中学生コースかどうかを判定
- * @param {string|null} courseName - コース名（コース選択画面を経由した場合）
- * @param {import('playwright').Page} page - フォールバック用(URLで判定)
+ * 表示中のページが中学生コース(/study/c/)かどうかを判定する
+ * 中学生コースは監視対象外のため、スキップ判定に使う
+ * @param {import('playwright').Page} page
  * @returns {boolean}
  */
-function isJuniorHighSchool(courseName, page) {
-  if (courseName) {
-    return courseName === '中学生コース';
-  }
+function isJuniorHighSchoolUrl(page) {
   return page.url().includes('/study/c/');
 }
 
@@ -444,53 +387,6 @@ function getTargetDates(dateOffset = 0) {
     withoutPadding: `${Number(month)}/${Number(day)}`,
     dateString
   };
-}
-
-/**
- * 中学生コース: 対象日の日ブロック(dailyRoot)から勉強時間と講座行を抽出する
- *
- * `dayBlockCount` はページ上の日ブロック総数。`found: false` のとき、これが0なら
- * 「タイムライン自体が未描画/セレクタ破損」、1以上なら「対象日の学習がない(正当な0)」を区別する。
- *
- * @private
- * @param {import('playwright').Page} page
- * @param {number} dateOffset - 0=今日、-1=昨日
- * @returns {Promise<{found: boolean, minuteText: string, rows: Array<{name: string, isMission: boolean, score: number}>, dayBlockCount: number}>}
- */
-async function extractJuniorHighDay(page, dateOffset = 0) {
-  const targetDates = getTargetDates(dateOffset);
-  const sel = selectors.juniorHighTimeline;
-
-  const dailyRoots = await page.locator(sel.dailyRoot).all();
-
-  for (const root of dailyRoots) {
-    const dateText = await root.locator(sel.dateLabel).first().textContent().catch(() => '');
-    if (!dateText.includes(targetDates.withPadding) && !dateText.includes(targetDates.withoutPadding)) continue;
-
-    // 日付の下の時間テキスト（例: "6分" / "1時間30分"）
-    const minuteText = await root.locator(sel.studyDateInner).first().textContent().catch(() => '');
-    const rows = [];
-
-    for (const subjectGroup of await root.locator(sel.subjectGroup).all()) {
-      const subjectName = (await subjectGroup.locator(sel.subjectName).first().textContent().catch(() => '')).trim();
-
-      for (const courseEl of await subjectGroup.locator(sel.course).all()) {
-        const courseName = (await courseEl.locator(sel.courseName).first().textContent().catch(() => '')).trim();
-        const scoreText = await courseEl.locator(sel.courseResult).first().textContent().catch(() => '');
-
-        // 中学生コースにミッション概念はなく、載っている行は全て学習実績
-        rows.push({
-          name: subjectName && courseName ? `${subjectName}: ${courseName}` : courseName || subjectName,
-          score: parseInt(scoreText.match(/\d+/)?.[0] ?? '0', 10),
-          isMission: true
-        });
-      }
-    }
-
-    return { found: true, minuteText, rows, dayBlockCount: dailyRoots.length };
-  }
-
-  return { found: false, minuteText: '', rows: [], dayBlockCount: dailyRoots.length };
 }
 
 /**
@@ -619,7 +515,7 @@ function summarizeStudyRows(rows) {
 }
 
 /**
- * 表示中のコースのデータを取得する
+ * 表示中の小学生コースのデータを取得する
  *
  * タイムラインから対象日を1回抽出し、勉強時間・学習件数・講座詳細をまとめて組み立てる。
  * 日ブロックが1件も無い(未描画/セレクタ破損)か抽出が例外になった場合は、実際の未学習と
@@ -634,14 +530,11 @@ function summarizeStudyRows(rows) {
  */
 async function getCourseData(page, userName, courseName, dateString, dateOffset = 0) {
   try {
-    const isJuniorHigh = isJuniorHighSchool(courseName, page);
     const targetDates = getTargetDates(dateOffset);
 
     let day = null;
     try {
-      day = isJuniorHigh
-        ? await extractJuniorHighDay(page, dateOffset)
-        : await extractElementaryDay(page, dateOffset);
+      day = await extractElementaryDay(page, dateOffset);
     } catch (error) {
       console.warn(`      ⚠️ タイムラインの抽出に失敗: ${error.message}`);
     }
@@ -662,8 +555,7 @@ async function getCourseData(page, userName, courseName, dateString, dateOffset 
       data: {
         // ユーザー名にコース名を追加（コース選択がある場合）
         userName: courseName ? `${userName} (${courseName})` : userName,
-        // ストリーク確定・警告のしきい値をコース別に切り替えるために使う
-        course: isJuniorHigh ? 'juniorHigh' : 'elementary',
+        course: 'elementary',
         studyItemCount: summary.studyItemCount,
         missionCount: summary.missionCount,
         date: dateString,
@@ -745,31 +637,22 @@ async function getAllUsersDetailedData(page, options = {}) {
         console.log(`    中学生コース: ${courseSelection.hasJuniorHighSchool ? 'あり' : 'なし'}`);
         console.log(`    小学生コース: ${courseSelection.hasElementarySchool ? 'あり' : 'なし'}`);
 
-        // 両コース持ちは中学生コースのみ取得する
-        const courses = courseSelection.hasJuniorHighSchool ? ['中学生コース'] : ['小学生コース'];
-
-        for (const [index, courseName] of courses.entries()) {
-          console.log(`\n  📖 ${courseName}のデータを取得中...`);
-
-          const selectResult = await selectCourse(page, courseName);
+        if (courseSelection.hasJuniorHighSchool) {
+          // 中学生コースを持つユーザー（両コース持ちを含む）は監視対象外
+          console.log('  ⏭️ 中学生コースを持つユーザーのため監視対象外としてスキップします');
+        } else if (courseSelection.hasElementarySchool) {
+          console.log('\n  📖 小学生コースのデータを取得中...');
+          const selectResult = await selectElementaryCourse(page);
           if (!selectResult.success) {
             console.error(`    ❌ コース選択失敗: ${selectResult.error}`);
             hasPartialFailure = true;
-            continue;
-          }
-
-          await collect(user.name, courseName);
-
-          // 次のコースのために、コース選択画面に戻る
-          if (index < courses.length - 1) {
-            const returnResult = await returnToCourseSelection(page, user.name);
-            if (!returnResult.success) {
-              console.error(`    ❌ コース選択画面への復帰失敗: ${returnResult.error}`);
-              hasPartialFailure = true;
-              break;
-            }
+          } else {
+            await collect(user.name, '小学生コース');
           }
         }
+      } else if (isJuniorHighSchoolUrl(page)) {
+        // 中学生コース単独ユーザーも監視対象外
+        console.log('  ⏭️ 中学生コースのため監視対象外としてスキップします');
       } else {
         console.log(`  📖 データを取得中（コース選択なし）...`);
         await collect(user.name, null);
@@ -844,6 +727,6 @@ module.exports = {
   getCourseData,
   summarizeStudyRows,
   getTargetDates,
-  isJuniorHighSchool,
+  isJuniorHighSchoolUrl,
   saveErrorScreenshot
 };

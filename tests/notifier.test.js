@@ -315,9 +315,9 @@ describe('通知モジュール (src/notifier.js)', () => {
     });
   });
 
-  describe('formatDetailedMessage - ミッション未達警告 (missionWarningThresholds)', () => {
+  describe('formatDetailedMessage - ミッション未達警告 (missionWarningThreshold)', () => {
     const baseUser = {
-      userName: 'じろう (小学生コース)',
+      userName: 'じろう',
       missionCount: 3,
       date: '2026-07-13',
       studyTime: { hours: 1, minutes: 0 },
@@ -331,7 +331,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('完了ミッションが閾値未満なら警告行が表示される(today)', () => {
       const message = notifier.formatDetailedMessage([baseUser], {
-        missionWarningThresholds: { elementary: 5, juniorHigh: 5 },
+        missionWarningThreshold: 5,
         missionWarningStyle: 'today'
       });
 
@@ -340,7 +340,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('missionWarningStyle: past は過去形の文言になる', () => {
       const message = notifier.formatDetailedMessage([baseUser], {
-        missionWarningThresholds: { elementary: 5, juniorHigh: 5 },
+        missionWarningThreshold: 5,
         missionWarningStyle: 'past'
       });
 
@@ -348,14 +348,14 @@ describe('通知モジュール (src/notifier.js)', () => {
     });
 
     it('missionWarningStyle 省略時は past 扱いになる', () => {
-      const message = notifier.formatDetailedMessage([baseUser], { missionWarningThresholds: { elementary: 5, juniorHigh: 5 } });
+      const message = notifier.formatDetailedMessage([baseUser], { missionWarningThreshold: 5 });
 
       assert.match(message, /😢😢 あと2件たりなかった… 😢😢/, '既定は past であること');
     });
 
     it('missionWarningStyle が未知の値のときは past にフォールバックする', () => {
       const message = notifier.formatDetailedMessage([baseUser], {
-        missionWarningThresholds: { elementary: 5, juniorHigh: 5 },
+        missionWarningThreshold: 5,
         missionWarningStyle: 'unknown'
       });
 
@@ -364,7 +364,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('missionWarningStyle が "constructor" のような Object.prototype のプロパティ名でも past にフォールバックする', () => {
       const message = notifier.formatDetailedMessage([baseUser], {
-        missionWarningThresholds: { elementary: 5, juniorHigh: 5 },
+        missionWarningThreshold: 5,
         missionWarningStyle: 'constructor'
       });
 
@@ -373,7 +373,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('完了ミッションが閾値以上なら警告行は表示されない', () => {
       const user = { ...baseUser, missionCount: 5 };
-      const message = notifier.formatDetailedMessage([user], { missionWarningThresholds: { elementary: 5, juniorHigh: 5 } });
+      const message = notifier.formatDetailedMessage([user], { missionWarningThreshold: 5 });
 
       assert.doesNotMatch(message, /あと\d+件/, '警告行が含まれないこと');
     });
@@ -386,15 +386,15 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('dataReliable:false のユーザーには警告を出さない(取得失敗の誤警告防止)', () => {
       const user = { ...baseUser, missionCount: 0, dataReliable: false };
-      const message = notifier.formatDetailedMessage([user], { missionWarningThresholds: { elementary: 5, juniorHigh: 5 } });
+      const message = notifier.formatDetailedMessage([user], { missionWarningThreshold: 5 });
 
       assert.doesNotMatch(message, /あと\d+件/, '警告行が含まれないこと');
     });
 
     it('dataReliable:false のユーザーは夜通知相当のオプションでもデータ取得失敗を表示し、未達警告は出さない', () => {
       const user = {
-        userName: 'たろう (中学生コース)',
-        course: 'juniorHigh',
+        userName: 'たろう',
+        course: 'elementary',
         missionCount: 0,
         studyItemCount: 0,
         date: '2026-08-04',
@@ -406,7 +406,7 @@ describe('通知モジュール (src/notifier.js)', () => {
       const message = notifier.formatDetailedMessage([user], {
         showStudyTime: false,
         missionWarningStyle: 'today',
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 }
+        missionWarningThreshold: 4
       });
 
       assert.match(message, /⚠️ データを取得できませんでした/, 'データ取得失敗の行が出ること');
@@ -415,7 +415,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('dataReliable:false かつ完全未学習のユーザーは朝通知相当のオプションでも「学習していません」ではなくデータ取得失敗を表示する', () => {
       const user = {
-        userName: 'はなこ (小学生コース)',
+        userName: 'はなこ',
         course: 'elementary',
         missionCount: 0,
         studyItemCount: 0,
@@ -434,37 +434,14 @@ describe('通知モジュール (src/notifier.js)', () => {
     });
 
     it('dataReliable 未設定のユーザーにはデータ取得失敗行を出さない', () => {
-      const message = notifier.formatDetailedMessage([baseUser], { missionWarningThresholds: { elementary: 5, juniorHigh: 5 } });
+      const message = notifier.formatDetailedMessage([baseUser], { missionWarningThreshold: 5 });
 
       assert.doesNotMatch(message, /データを取得できませんでした/, 'dataReliable未設定なら出ないこと');
     });
 
-    it('警告文言はコースが違っても同一になる', () => {
-      const juniorUser = {
-        userName: 'たろう (中学生コース)',
-        course: 'juniorHigh',
-        missionCount: 2,
-        date: '2026-07-13',
-        studyTime: { hours: 0, minutes: 30 },
-        totalScore: 150,
-        missions: [
-          { name: '数学: いろいろな図形', score: 66, completed: true },
-          { name: '英語: 不定詞', score: 80, completed: true }
-        ]
-      };
-      const message = notifier.formatDetailedMessage([juniorUser], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 4 },
-        missionWarningStyle: 'today'
-      });
-
-      assert.match(message, /🚨🚨 あと2件! がんばろう! 🚨🚨/, '小学生と同じ文言になること');
-      assert.doesNotMatch(message, /講座完了/, '旧表記が残っていないこと');
-      assert.doesNotMatch(message, /連続学習/, '「連続学習」への言及が消えていること');
-    });
-
     it('showNoStudyWarning併用時、完全未学習の日は「学習していません」のみで閾値警告を重複させない', () => {
       const noStudyUser = {
-        userName: 'たろう (中学生コース)',
+        userName: 'たろう',
         missionCount: 0,
         date: '2026-07-13',
         studyTime: { hours: 0, minutes: 0 },
@@ -473,7 +450,7 @@ describe('通知モジュール (src/notifier.js)', () => {
       };
       const message = notifier.formatDetailedMessage([noStudyUser], {
         showNoStudyWarning: true,
-        missionWarningThresholds: { elementary: 4, juniorHigh: 4 }
+        missionWarningThreshold: 4
       });
 
       assert.match(message, /昨日は学習していません/, '未学習警告が表示されること');
@@ -482,62 +459,20 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('showNoStudyWarning併用時、部分学習(閾値未満)の日は閾値警告が表示される', () => {
       const partialUser = {
-        userName: 'たろう (中学生コース)',
+        userName: 'たろう',
         missionCount: 1,
         date: '2026-07-13',
         studyTime: { hours: 0, minutes: 10 },
-        totalScore: 66,
-        missions: [{ name: '数学: いろいろな図形', score: 66, completed: true }]
+        totalScore: 80,
+        missions: [{ name: '算数', score: 80, completed: true }]
       };
       const message = notifier.formatDetailedMessage([partialUser], {
         showNoStudyWarning: true,
-        missionWarningThresholds: { elementary: 4, juniorHigh: 4 }
+        missionWarningThreshold: 4
       });
 
       assert.match(message, /😢😢 あと3件たりなかった… 😢😢/, '閾値警告が表示されること');
       assert.doesNotMatch(message, /昨日は学習していません/, '未学習警告は表示されないこと');
-    });
-
-    it('missionWarningThresholds: courseフィールドで小学生に elementary 閾値を適用', () => {
-      const user = {
-        userName: 'じろう', course: 'elementary', missionCount: 3,
-        date: '2026-07-13', studyTime: { hours: 1, minutes: 0 }, totalScore: 240,
-        missions: [{ name: '算数', score: 80, completed: true }]
-      };
-      const message = notifier.formatDetailedMessage([user], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 }
-      });
-      assert.match(message, /😢😢 あと1件たりなかった… 😢😢/, '小学生は elementary(4) 閾値が使われること');
-    });
-
-    it('missionWarningThresholds: courseフィールドで中学生に juniorHigh 閾値を適用', () => {
-      const user = {
-        userName: 'たろう', course: 'juniorHigh', missionCount: 2,
-        date: '2026-07-13', studyTime: { hours: 0, minutes: 30 }, totalScore: 150,
-        missions: [{ name: '数学: 図形', score: 66, completed: true }]
-      };
-      const message = notifier.formatDetailedMessage([user], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 }
-      });
-      assert.match(message, /😢😢 あと1件たりなかった… 😢😢/, '中学生は juniorHigh(3) 閾値が使われること');
-    });
-
-    it('missionWarningThresholds: 混在データを1メッセージでコース別に警告する', () => {
-      const elem = {
-        userName: 'じろう', course: 'elementary', missionCount: 3,
-        date: '2026-07-13', studyTime: { hours: 1, minutes: 0 }, totalScore: 240,
-        missions: [{ name: '算数', score: 80, completed: true }]
-      };
-      const jh = {
-        userName: 'たろう', course: 'juniorHigh', missionCount: 1,
-        date: '2026-07-13', studyTime: { hours: 0, minutes: 30 }, totalScore: 150,
-        missions: [{ name: '数学: 図形', score: 66, completed: true }]
-      };
-      const message = notifier.formatDetailedMessage([elem, jh], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 }
-      });
-      assert.match(message, /😢😢 あと1件たりなかった… 😢😢/, '小学生の警告(4-3=1件)');
-      assert.match(message, /😢😢 あと2件たりなかった… 😢😢/, '中学生の警告(3-1=2件)');
     });
 
   });
@@ -724,24 +659,6 @@ describe('通知モジュール (src/notifier.js)', () => {
       assert.ok(!message.includes('自主'), message);
     });
 
-    it('中学生コースの学習件数行は「講座」表記になる', () => {
-      const userData = [{
-        userName: 'じろう (中学生コース)',
-        course: 'juniorHigh',
-        studyItemCount: 4,
-        missionCount: 4,
-        studyTime: { hours: 0, minutes: 15 },
-        totalScore: 300,
-        missions: [{ name: '数学: 四則の混じった計算', score: 75, completed: true, isMission: true }]
-      }];
-
-      const message = notifier.formatDetailedMessage(userData);
-
-      assert.ok(message.includes('✅ 講座4件'), message);
-      assert.ok(!message.includes('学習4件'), message);
-      assert.ok(!message.includes('自主'), message);
-    });
-
     it('自主学習の講座行に（自主）を付ける', () => {
       const userData = [{
         userName: 'たろう (小学生コース)',
@@ -860,7 +777,7 @@ describe('通知モジュール (src/notifier.js)', () => {
       assert.ok(!message.includes('ほか'), message);
     });
 
-    it('小学生コースの未達警告に残り件数が出る', () => {
+    it('未達警告に残り件数が出る', () => {
       const userData = [{
         userName: 'たろう (小学生コース)',
         course: 'elementary',
@@ -873,26 +790,7 @@ describe('通知モジュール (src/notifier.js)', () => {
       }];
 
       const message = notifier.formatDetailedMessage(userData, {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 }
-      });
-
-      assert.ok(message.includes('😢😢 あと2件たりなかった… 😢😢'), message);
-    });
-
-    it('中学生コースの未達警告にも残り件数が出る', () => {
-      const userData = [{
-        userName: 'じろう (中学生コース)',
-        course: 'juniorHigh',
-        studyItemCount: 1,
-        missionCount: 1,
-        studyTime: { hours: 0, minutes: 10 },
-        totalScore: 75,
-        missions: [{ name: '数学: 四則の混じった計算', score: 75, completed: true, isMission: true }],
-        dataReliable: true
-      }];
-
-      const message = notifier.formatDetailedMessage(userData, {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 }
+        missionWarningThreshold: 4
       });
 
       assert.ok(message.includes('😢😢 あと2件たりなかった… 😢😢'), message);
@@ -904,7 +802,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('免除ユーザーには未達警告を出さない', () => {
       const message = notifier.formatDetailedMessage([user], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 },
+        missionWarningThreshold: 4,
         missionWarningStyle: 'today',
         exemptUserNames: ['たろう']
       });
@@ -913,7 +811,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('showExemptNotice が true ならおやすみ行を出す', () => {
       const message = notifier.formatDetailedMessage([user], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 },
+        missionWarningThreshold: 4,
         missionWarningStyle: 'today',
         exemptUserNames: ['たろう'],
         showExemptNotice: true
@@ -923,7 +821,7 @@ describe('通知モジュール (src/notifier.js)', () => {
 
     it('showExemptNotice を省略するとおやすみ行は出ない(朝通知はストリーク行で伝える)', () => {
       const message = notifier.formatDetailedMessage([user], {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 },
+        missionWarningThreshold: 4,
         exemptUserNames: ['たろう']
       });
       assert.ok(!message.includes('🏝️'), message);
@@ -932,7 +830,7 @@ describe('通知モジュール (src/notifier.js)', () => {
     it('免除ユーザー以外には従来どおり警告を出す', () => {
       const others = [user, { ...user, userName: 'はなこ' }];
       const message = notifier.formatDetailedMessage(others, {
-        missionWarningThresholds: { elementary: 4, juniorHigh: 3 },
+        missionWarningThreshold: 4,
         missionWarningStyle: 'today',
         exemptUserNames: ['たろう']
       });

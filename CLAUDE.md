@@ -19,17 +19,18 @@ GitHub Actions (cron) → Docker → Playwright (headless Chromium)
 
 ### Three Entry Points
 
-1. **日次通知** (`src/index.js`): 毎日 JST 20:00 に実行。両コース(小学生・中学生)の当日分を速報通知。ストリーク・おたすけ・ボーナス・勉強時間は表示せず(翌朝の確定通知がカバーする)、`streak_data` は免除日の判定にだけ読む。**LINE送信数節約のため、当日のストリーク要件未達のユーザーが1人でもいる日だけLINEに送信**（全員達成日はLINEに送らず、断り行を付けてDiscordのみに記録する）
-2. **朝通知** (`src/morning-index.js`): 毎日 JST 7:00 に実行。両コース(小学生・中学生)の前日確定分を通知。前日は確定データのためストリークを確定する(唯一の確定点)
-3. **月次ボーナス清算** (`src/monthly-bonus-index.js`): 毎月1日 JST 8:00 に実行。前月分のボーナスポイントを子供ごとに通知して0にリセット。クロール不要のためブラウザを起動しない
+1. **日次通知** (`src/index.js`): 毎日 JST 20:00 に実行。小学生コースの当日分を速報通知（中学生コースは監視対象外としてスキップ）。ストリーク・おたすけ・ボーナス・勉強時間は表示せず(翌朝の確定通知がカバーする)、`streak_data` は免除日の判定にだけ読む。**LINE送信数節約のため、当日のストリーク要件未達のユーザーが1人でもいる日だけLINEに送信**（全員達成日はLINEに送らず、断り行を付けてDiscordのみに記録する）
+2. **朝通知** (`src/morning-index.js`): 毎日 JST 7:00 に実行。小学生コースの前日確定分を通知（中学生コースは監視対象外）。前日は確定データのためストリークを確定する(唯一の確定点)
+3. **月次ボーナス清算** (`src/monthly-bonus-index.js`): 毎月1日 JST 8:00 に実行。小学生コースの前月分ボーナスポイントを子供ごとに通知して0にリセット（中学生コース `course: 'juniorHigh'` は清算対象外）。クロール不要のためブラウザを起動しない
 
 ※ 週間レポート通知は LINE 送信数削減のため 2026-07 に廃止（コードごと削除。必要なら git 履歴から復元）
+※ 中学生コースの監視・清算は 2026-12 に廃止し、小学生コース専用に整理した（クローラーで中学生コースを持つユーザーおよび `/study/c/` ページをスキップし、`settleBonuses` でも `course: 'juniorHigh'` を除外する）
 
 ### Workflows
 
-3本とも `.github/workflows/run-in-docker.yml`（`workflow_call` の再利用ワークフロー）を `secrets: inherit` で呼ぶ。`.env` 作成と必須シークレットの検証、Docker ビルド、目標時刻(JST)までの待機、実行、`.env` 削除、失敗通知(LINE→失敗時のみDiscord)はすべてそこに1回だけ書いてある。呼び出し側は cron・コマンド・目標時刻・タイムアウトだけを持つ。
+3本とも `.github/workflows/run-in-docker.yml`（`workflow_call` の再利用ワークフロー）を `secrets: inherit` で呼ぶ。`.env` 作成と必須シークレットの検証、Docker ビルド、目標時刻(JST)までの待機（5.5時間超の異常待機時は日付またぎ等とみなして即エラー終了）、実行、`.env` 削除、失敗通知(LINE→失敗時のみDiscord)はすべてそこに1回だけ書いてある。呼び出し側は cron・コマンド・目標時刻・タイムアウトだけを持つ。
 
-- `.github/workflows/crawler.yml` → `docker compose up --exit-code-from crawler`（`node src/index.js`）
+- `.github/workflows/crawler.yml` → `docker compose up --exit-code-from crawler`（`node src/index.js`）。cron の大幅遅延（数時間〜十数時間）で JST 0:00 をまたいでタイムアウト死するのを防ぐため、4時間おき（`:17` 分）に起動し、`schedule-guard` ジョブで JST 15:00〜23:30 の実行窓内かつ当日未実行の最初の1回だけを JST 20:00 目標で実行する
 - `.github/workflows/morning-crawler.yml` → `docker compose run --rm crawler node src/morning-index.js`
 - `.github/workflows/monthly-bonus.yml` → `docker compose run --rm crawler node src/monthly-bonus-index.js`（月末候補日28-31のUTC 22:47起動 + `date-guard` ジョブのJST日付ガードで「1日」のみ実行）
 
@@ -50,10 +51,10 @@ GitHub Actions (cron) → Docker → Playwright (headless Chromium)
 
 ### ストリーク（連続学習日数）機能
 
-`src/streak.js`（Turso の `streak_data` キー）。仕様詳細は `docs/superpowers/specs/2026-07-13-streak-notification-design.md`。**ストリーク確定は朝通知が両コースまとめて前日分で行う(唯一の確定点)。夜通知は速報で、ストリーク値を一切表示しない(当日の要件達成判定だけをLINE送信可否に使う)。夜通知も `streak_data` は読むが、免除日(`exemptDates`)を見るためだけで、確定も表示もしない。**
+`src/streak.js`（Turso の `streak_data` キー）。仕様詳細は `docs/superpowers/specs/2026-07-13-streak-notification-design.md`。**ストリーク確定は朝通知が前日分で行う(唯一の確定点)。夜通知は速報で、ストリーク値を一切表示しない(当日の要件達成判定だけをLINE送信可否に使う)。夜通知も `streak_data` は読むが、免除日(`exemptDates`)を見るためだけで、確定も表示もしない。**
 
-- 学習判定は完了数のみで行う（勉強時間は見ない）: **小学生コースは学習4件以上、中学生コースは3件以上の完了講座**が必須。小学生コースの「学習件数」にはミッションとして配信された講座に加え、**子どもが自主的に取り組んだ講座（ミッションバッジのない行）も含む**。スターアプリはゲーム性が強いため学習に含めない。閾値は `STREAK_REQUIREMENTS`（`src/streak.js`）に集約されており、変更時はここだけ書き換える。学習した日は `streak += 1`、連続10日ごとに「おたすけ」+1（上限3）。**おたすけ満タン(3)中は学習した日ごとに毎日「ボーナスポイント」+1**（満タン中はマイルストーン判定なし。`bonus`フィールド。リセットでも消えず、毎月1日の月次清算通知で0にリセットしてお小遣いとして支給）。月次清算通知ではコース別単価（小学生コース 1P=¥30 / 中学生コース 1P=¥50）で金額に換算し、各ユーザーの金額と全員分の合計を表示する。単価は `src/monthly-bonus-index.js` の `BONUS_POINT_YEN` に集約されており、変更時はここだけ書き換える。コースの判定は `streak_data` の `course` フィールド（朝通知の確定処理が保存する）で行い、未設定・未知の値は小学生コース扱いにする。詳細: `docs/superpowers/specs/2026-08-03-monthly-bonus-course-rate-design.md`。**初期おたすけは1**（初回特典。`streak_data` v1.0→v1.1移行で既存ユーザーも最低1に引き上げ）。streak 0 のときは消費せず、リセット後は0から再スタート
-- 夜・朝通知とも完了数未達のユーザーに警告行を表示する。しきい値は `missionWarningThresholds`、文言は `missionWarningStyle`（夜=`today`「🚨🚨 あと◯件! がんばろう! 🚨🚨」/ 朝=`past`「😢😢 あと◯件たりなかった… 😢😢」）で切り替える。残り件数だけを出すためコース別の表記差はない。`dataReliable: false` のユーザーと、朝通知で完全未学習（「昨日は学習していません」表示）の日には出さない。`dataReliable: false` のユーザーには代わりに `⚠️ データを取得できませんでした` の1行を出す（学習件数0件との区別がつかなくなるのを防ぐため）
+- 学習判定は完了数のみで行う（勉強時間は見ない）: **小学生コースの学習4件以上**が必須。「学習件数」にはミッションとして配信された講座に加え、**子どもが自主的に取り組んだ講座（ミッションバッジのない行）も含む**。スターアプリはゲーム性が強いため学習に含めない。閾値は `STREAK_REQUIREMENTS`（`src/streak.js`）に集約されており、変更時はここだけ書き換える。学習した日は `streak += 1`、連続10日ごとに「おたすけ」+1（上限3）。**おたすけ満タン(3)中は学習した日ごとに毎日「ボーナスポイント」+1**（満タン中はマイルストーン判定なし。`bonus`フィールド。リセットでも消えず、毎月1日の月次清算通知で0にリセットしてお小遣いとして支給）。月次清算通知では小学生コース単価（1P=¥30）で金額に換算し、各ユーザーの金額と全員分の合計を表示する（`course === 'juniorHigh'` の既存レコードは清算対象外として除外・そのまま保持）。単価は `src/monthly-bonus-index.js` の `BONUS_POINT_YEN` に集約されており、変更時はここだけ書き換える。**初期おたすけは1**（初回特典。`streak_data` v1.0→v1.1移行で既存ユーザーも最低1に引き上げ）。streak 0 のときは消費せず、リセット後は0から再スタート
+- 夜・朝通知とも完了数未達のユーザーに警告行を表示する。しきい値は `missionWarningThreshold`、文言は `missionWarningStyle`（夜=`today`「🚨🚨 あと◯件! がんばろう! 🚨🚨」/ 朝=`past`「😢😢 あと◯件たりなかった… 😢😢」）で切り替える。`dataReliable: false` のユーザーと、朝通知で完全未学習（「昨日は学習していません」表示）の日には出さない。`dataReliable: false` のユーザーには代わりに `⚠️ データを取得できませんでした` の1行を出す（学習件数0件との区別がつかなくなるのを防ぐため）
 - 未学習日はおたすけを自動消費してストリーク維持（+1しない）。尽きたらストリーク・おたすけとも0にリセット
 - **免除日（おやすみ）**: `exemptDates` に登録した日は未学習でもストリークをリセットせず、おたすけも消費しない（イベント `exempt`）。免除日に学習していれば通常どおり加算される。`streak`・`grace` は各ユーザーの学習履歴（`history`: 判定対象日→学習が成立したか、最新の判定日から90日より前は畳み込む）を `replayStreak()` でリプレイして導出するため、**過去日付を後から免除に指定すると確定済みの判定が巻き戻って修復される**。`bonus` はリプレイ対象外（支給済みの現金のため）。履歴より古い日（90日超・機能導入前）は修復できず、その場合は streak/grace の手動変更スキルを使う。詳細: `docs/superpowers/specs/2026-08-17-study-exemption-design.md`
 - **前日分を翌日に確定判定**（20時以降の学習も翌日に正しく反映）
@@ -65,15 +66,15 @@ GitHub Actions (cron) → Docker → Playwright (headless Chromium)
 
 ```text
 src/
-├── index.js                  # メインエントリ（日次通知・両コース・当日速報）
-├── morning-index.js          # 朝通知エントリ（両コース・前日確定）
-├── monthly-bonus-index.js    # 月次ボーナス清算エントリ（ブラウザ非依存）
+├── index.js                  # メインエントリ（日次通知・小学生コース・当日速報）
+├── morning-index.js          # 朝通知エントリ（小学生コース・前日確定）
+├── monthly-bonus-index.js    # 月次ボーナス清算エントリ（ブラウザ非依存・小学生コース）
 ├── config.js                 # 環境変数管理・マスキング (loadConfig, validateSecrets, maskSensitiveData, maskLiterals)
 ├── config/
-│   └── selectors.js          # DOMセレクタ定義（login, sidebar, courseSelection, elementaryTimeline, juniorHighTimeline）
+│   └── selectors.js          # DOMセレクタ定義（login, sidebar, courseSelection, elementaryTimeline）
 ├── auth.js                   # 認証モジュール (login)
-├── crawler.js                # クローリング (getUserList, getAllUsersDetailedData, getCourseData, getTargetDates, saveErrorScreenshot)
-├── streak.js                 # ストリーク管理 (confirmDay, confirmDayWithHistory, replayStreak, collapseHistory, updateStreaks, formatStreakInfo, load/saveStreakData)
+├── crawler.js                # クローリング (getUserList, getAllUsersDetailedData, getCourseData, getTargetDates, isJuniorHighSchoolUrl, saveErrorScreenshot)
+├── streak.js                 # ストリーク管理 (confirmDay, confirmDayWithHistory, replayStreak, collapseHistory, updateStreaks, formatStreakInfo, settleBonuses, load/saveStreakData)
 ├── notifier.js               # LINE通知 (sendPushMessage, formatDetailedMessage, truncateToLimit)
 ├── discord.js                # Discord Webhook通知 (sendDiscordMessage, splitIntoChunks, maskWebhookUrl)
 ├── line-quota.js             # LINE送信枠 (fetchQuotaStatus: 残数取得 / formatQuotaLine: 残数行の整形)
@@ -86,8 +87,8 @@ scripts/                      # show-streak-data.js, set-streak-field.js, set-ex
 
 .github/workflows/
 ├── run-in-docker.yml         # 共通手順 (workflow_call): .env作成・検証 → build → JST待機 → 実行 → 失敗通知
-├── crawler.yml               # 日次クローリング・両コース (UTC 06:17起動→JST 20:00まで待機)
-├── morning-crawler.yml       # 朝通知・両コース (UTC 17:47起動→JST 7:00まで待機)
+├── crawler.yml               # 日次クローリング・小学生コース (4時間おき起動 + JST15:00〜23:30窓&重複ガード → JST 20:00まで待機)
+├── morning-crawler.yml       # 朝通知・小学生コース (UTC 17:47起動→JST 7:00まで待機)
 ├── monthly-bonus.yml         # 月次ボーナス清算 (月末候補日起動 + JST1日ガード → JST 8:00)
 └── ci.yml                    # テストとlint、Dockerビルド
 ```
@@ -171,11 +172,11 @@ DRY_RUN=true node --env-file=.env src/monthly-bonus-index.js  # 月次清算ド�
 
 - DOMセレクタは `src/config/selectors.js` に集約管理
 - 日付は JST 基準の `getTargetDates(dateOffset)` を使う（GitHub ActionsはUTCのため明示補正済み）。MM/DD形式はゼロパディング必須、`dateString`(YYYY-MM-DD)がストリーク等のキー
-- 座標ベースフィルタリング: `getCurrentUserName`/`switchToUser`/`returnToCourseSelection` は右上のユーザー名エリアを `boundingBox()` の位置（画面右半分かつ上部20%）で識別し、`checkCourseSelection` はコース選択ボタンの中心座標がviewport内に収まっているかで実体表示を判定する。タイムラインの日付検索には使わない（次項の日ブロック単位での構造分離を使う）
-- 小学生コースのタイムラインは `[class*="dailyTimeline__"]` の日ブロック単位で構造分離されているため、日付の切り分けに座標計算は不要（中学生コースは `dailyRoot__`）。DOM構造の詳細は `docs/DOM_STRUCTURE.md` を参照する
+- 座標ベースフィルタリング: `getCurrentUserName`/`switchToUser` は右上のユーザー名エリアを `boundingBox()` の位置（画面右半分かつ上部20%）で識別し、`checkCourseSelection` はコース選択ボタンの中心座標がviewport内に収まっているかで実体表示を判定する。タイムラインの日付検索には使わない（次項の日ブロック単位での構造分離を使う）
+- 小学生コースのタイムラインは `[class*="dailyTimeline__"]` の日ブロック単位で構造分離されているため、日付の切り分けに座標計算は不要。中学生コースを持つユーザー（コース選択画面に中学生コースがある、または遷移先URLが `/study/c/`）はスキップする。DOM構造の詳細は `docs/DOM_STRUCTURE.md` を参照する
 - タイムラインに掲載されているミッション = 実施済み(完了)。NEWラベルは未読バッジであり完了/未完了とは無関係
 - 位置ベース範囲計算: boundingBox()でY座標範囲を計算しセクション分離
-- `getCourseData` は対象日の日ブロックを1回だけ抽出し（小学生=`extractElementaryDay` の1回の `page.evaluate`、中学生=`extractJuniorHighDay`）、勉強時間・学習件数・講座詳細をまとめて組み立てる。日ブロックが1件も無い（未描画/セレクタ破損）か抽出が例外なら `dataReliable: false` を付け、対象日が見つからないだけなら正当な0件として `dataReliable: true`
+- `getCourseData` は対象日の日ブロックを1回だけ抽出し（`extractElementaryDay` の1回の `page.evaluate`）、勉強時間・学習件数・講座詳細をまとめて組み立てる。日ブロックが1件も無い（未描画/セレクタ破損）か抽出が例外なら `dataReliable: false` を付け、対象日が見つからないだけなら正当な0件として `dataReliable: true`
 - セレクタ変更時は実サイトで確認後に更新すること
 
 ## Development Rules

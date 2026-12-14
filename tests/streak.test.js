@@ -17,8 +17,6 @@ const {
   loadStreakData,
   saveStreakData,
   STREAK_REQUIREMENTS,
-  getRequirementForCourse,
-  updateStreaksByCourse,
   shiftDate,
   replayStreak,
   pruneHistory,
@@ -27,9 +25,8 @@ const {
 } = require('../src/streak');
 
 describe('STREAK_REQUIREMENTS', () => {
-  it('コースごとの必要完了数が正の整数として集約定義されている', () => {
+  it('小学生コースの必要完了数が正の整数として定義されている', () => {
     assert.ok(Number.isInteger(STREAK_REQUIREMENTS.elementaryMissions) && STREAK_REQUIREMENTS.elementaryMissions > 0);
-    assert.ok(Number.isInteger(STREAK_REQUIREMENTS.juniorHighCourses) && STREAK_REQUIREMENTS.juniorHighCourses > 0);
   });
 });
 
@@ -443,32 +440,44 @@ describe('updateStreaks', () => {
 
 describe('settleBonuses', () => {
   const users = {
-    'じろう (小学生コース)': { streak: 12, grace: 3, bonus: 2, lastConfirmedDate: '2026-07-31' },
-    'はなこ (小学生コース)': { streak: 5, grace: 1, bonus: 0, lastConfirmedDate: '2026-07-31' },
-    'たろう (中学生コース)': { streak: 20, grace: 3, lastConfirmedDate: '2026-07-31' }
+    'じろう': { streak: 12, grace: 3, bonus: 2, course: 'elementary', lastConfirmedDate: '2026-07-31' },
+    'はなこ': { streak: 5, grace: 1, bonus: 0, course: 'elementary', lastConfirmedDate: '2026-07-31' },
+    'さぶろう': { streak: 20, grace: 3, lastConfirmedDate: '2026-07-31' }
   };
 
-  it('全ユーザーのボーナスを0にした新しいマップと清算リストを返す', () => {
+  it('小学生コースのユーザーのボーナスを0にした新しいマップと清算リストを返す', () => {
     const { streakUsers, settlements } = settleBonuses(users);
 
-    assert.strictEqual(streakUsers['じろう (小学生コース)'].bonus, 0);
-    assert.strictEqual(streakUsers['じろう (小学生コース)'].streak, 12, 'ストリークは変わらないこと');
-    assert.strictEqual(streakUsers['じろう (小学生コース)'].grace, 3, 'おたすけは変わらないこと');
+    assert.strictEqual(streakUsers['じろう'].bonus, 0);
+    assert.strictEqual(streakUsers['じろう'].streak, 12, 'ストリークは変わらないこと');
+    assert.strictEqual(streakUsers['じろう'].grace, 3, 'おたすけは変わらないこと');
 
     assert.deepStrictEqual(
       settlements.map(s => [s.userName, s.bonus]).sort(),
       [
-        ['たろう (中学生コース)', 0],
-        ['はなこ (小学生コース)', 0],
-        ['じろう (小学生コース)', 2]
+        ['さぶろう', 0],
+        ['はなこ', 0],
+        ['じろう', 2]
       ].sort(),
-      'bonus欠損は0として清算リストに含まれること'
+      'bonus欠損やcourse未設定は0/小学生扱いとして清算リストに含まれること'
     );
   });
 
   it('入力のマップを変更しない(純粋関数)', () => {
     settleBonuses(users);
-    assert.strictEqual(users['じろう (小学生コース)'].bonus, 2);
+    assert.strictEqual(users['じろう'].bonus, 2);
+  });
+
+  it('中学生コース(course: juniorHigh)は清算リストから除外し既存レコードを保持する', () => {
+    const mixedUsers = {
+      'たろう': { streak: 20, grace: 3, bonus: 3, course: 'juniorHigh', lastConfirmedDate: '2026-07-31' },
+      'はなこ': { streak: 5, grace: 1, bonus: 2, course: 'elementary', lastConfirmedDate: '2026-07-31' }
+    };
+    const { streakUsers, settlements } = settleBonuses(mixedUsers);
+
+    assert.deepStrictEqual(settlements, [{ userName: 'はなこ', bonus: 2 }], '中学生コースは清算リストに含めないこと');
+    assert.strictEqual(streakUsers['はなこ'].bonus, 0, '小学生コースは0にリセットされること');
+    assert.deepStrictEqual(streakUsers['たろう'], mixedUsers['たろう'], '中学生コースの既存レコードはそのまま保持されること');
   });
 });
 
@@ -488,19 +497,6 @@ describe('updateStreaks - コース種別の保存', () => {
     assert.strictEqual(streakUsers['はなこ'].streak, 1, 'ストリークの確定は従来どおり行われること');
   });
 
-  it('中学生コースの course も保存する', () => {
-    const juniorHighUser = {
-      userName: 'たろう',
-      course: 'juniorHigh',
-      studyTime: { hours: 1, minutes: 0 },
-      missionCount: 3,
-      missions: []
-    };
-    const { streakUsers } = updateStreaks({}, [juniorHighUser], '2026-07-12', { minCompletedMissions: 3 });
-
-    assert.strictEqual(streakUsers['たろう'].course, 'juniorHigh');
-  });
-
   it('results に載る状態にも course が含まれる', () => {
     const { results } = updateStreaks({}, [studiedElementaryUser], '2026-07-12');
 
@@ -513,14 +509,14 @@ describe('updateStreaks - コース種別の保存', () => {
     };
     const unreliableNotStudiedUser = {
       userName: 'たろう',
-      course: 'juniorHigh',
+      course: 'elementary',
       studyTime: { hours: 0, minutes: 0 },
       missions: [],
       dataReliable: false
     };
     const { streakUsers, results } = updateStreaks(initial, [unreliableNotStudiedUser], '2026-07-12');
 
-    assert.strictEqual(streakUsers['たろう'].course, 'juniorHigh', 'コースは学習判定と無関係に分かるため保存すること');
+    assert.strictEqual(streakUsers['たろう'].course, 'elementary', 'コースは学習判定と無関係に分かるため保存すること');
     assert.strictEqual(streakUsers['たろう'].streak, 5, 'ストリークは変わらないこと');
     assert.strictEqual(streakUsers['たろう'].grace, 1, 'おたすけは変わらないこと');
     assert.strictEqual(streakUsers['たろう'].bonus, 0, 'ボーナスは変わらないこと');
@@ -531,7 +527,7 @@ describe('updateStreaks - コース種別の保存', () => {
   it('user.course が未指定なら既存の course を保持する', () => {
     const initial = {
       'たろう': {
-        streak: 5, grace: 1, bonus: 0, course: 'juniorHigh', lastConfirmedDate: '2026-07-11',
+        streak: 5, grace: 1, bonus: 0, course: 'elementary', lastConfirmedDate: '2026-07-11',
         exemptDates: [], history: {}, replayBase: { streak: 5, grace: 1, date: '2026-07-11' }
       }
     };
@@ -543,7 +539,7 @@ describe('updateStreaks - コース種別の保存', () => {
     };
     const { streakUsers } = updateStreaks(initial, [noCourseUser], '2026-07-12');
 
-    assert.strictEqual(streakUsers['たろう'].course, 'juniorHigh', '未指定で既存値を消さないこと');
+    assert.strictEqual(streakUsers['たろう'].course, 'elementary', '未指定で既存値を消さないこと');
     assert.strictEqual(streakUsers['たろう'].streak, 6, '確定は従来どおり行われること');
   });
 
@@ -568,43 +564,6 @@ describe('updateStreaks - コース種別の保存', () => {
 
     assert.strictEqual(streakUsers['はなこ'].course, 'elementary');
     assert.strictEqual(streakUsers['はなこ'].streak, 3, '同日再実行でストリークは進まないこと');
-  });
-});
-
-describe('settleBonuses - コース種別の引き継ぎ', () => {
-  it('settlements に course を載せる', () => {
-    const users = {
-      'たろう': { streak: 20, grace: 3, bonus: 3, course: 'juniorHigh', lastConfirmedDate: '2026-07-31' },
-      'はなこ': { streak: 5, grace: 1, bonus: 2, course: 'elementary', lastConfirmedDate: '2026-07-31' }
-    };
-    const { settlements } = settleBonuses(users);
-
-    assert.deepStrictEqual(
-      settlements.map(s => [s.userName, s.bonus, s.course]).sort(),
-      [
-        ['たろう', 3, 'juniorHigh'],
-        ['はなこ', 2, 'elementary']
-      ].sort()
-    );
-  });
-
-  it('course のないユーザーは course: undefined で返す', () => {
-    const users = {
-      'じろう': { streak: 1, grace: 1, bonus: 1, lastConfirmedDate: '2026-07-31' }
-    };
-    const { settlements } = settleBonuses(users);
-
-    assert.strictEqual(settlements[0].course, undefined);
-  });
-
-  it('リセット後の状態でも course は残る', () => {
-    const users = {
-      'たろう': { streak: 20, grace: 3, bonus: 3, course: 'juniorHigh', lastConfirmedDate: '2026-07-31' }
-    };
-    const { streakUsers } = settleBonuses(users);
-
-    assert.strictEqual(streakUsers['たろう'].course, 'juniorHigh');
-    assert.strictEqual(streakUsers['たろう'].bonus, 0);
   });
 });
 
@@ -680,65 +639,6 @@ describe('formatStreakInfo', () => {
       event: 'reset'
     });
     assert.ok(text.includes('😢 連続記録がリセットされました'));
-  });
-});
-
-describe('getRequirementForCourse', () => {
-  it('elementary は elementaryMissions を返す', () => {
-    assert.strictEqual(
-      getRequirementForCourse('elementary'),
-      STREAK_REQUIREMENTS.elementaryMissions
-    );
-  });
-
-  it('juniorHigh は juniorHighCourses を返す', () => {
-    assert.strictEqual(
-      getRequirementForCourse('juniorHigh'),
-      STREAK_REQUIREMENTS.juniorHighCourses
-    );
-  });
-
-  it('未知/未設定コースは elementary 扱い', () => {
-    assert.strictEqual(
-      getRequirementForCourse(undefined),
-      STREAK_REQUIREMENTS.elementaryMissions
-    );
-  });
-});
-
-describe('updateStreaksByCourse', () => {
-  it('コースごとに異なるしきい値で確定する', () => {
-    // 小学生: 4ミッションで学習成立 / 中学生: 3講座で学習成立
-    const elemUser = { userName: '太郎 (小学生コース)', course: 'elementary', missionCount: 4, missions: [] };
-    const jhUser = { userName: '花子 (中学生コース)', course: 'juniorHigh', missionCount: 3, missions: [] };
-
-    const { streakUsers, results } = updateStreaksByCourse(
-      {}, [elemUser, jhUser], '2026-07-13'
-    );
-
-    assert.strictEqual(streakUsers['太郎 (小学生コース)'].streak, 1, '小学生は4ミッションで+1');
-    assert.strictEqual(streakUsers['花子 (中学生コース)'].streak, 1, '中学生は3講座で+1');
-    assert.strictEqual(results.length, 2, '両コース分のresultが返る');
-  });
-
-  it('土曜でも中学生は3講座で学習成立(曜日別しきい値を持たない)', () => {
-    // 2026-07-11 は土曜。曜日別しきい値時代は5講座必要だった日付
-    const jhUser = { userName: '花子', course: 'juniorHigh', missionCount: 3, missions: [] };
-    const { streakUsers } = updateStreaksByCourse({}, [jhUser], '2026-07-11');
-    assert.strictEqual(streakUsers['花子'].streak, 1, '土曜でも3講座で+1される');
-  });
-
-  it('中学生のしきい値未満(2講座)は学習不成立', () => {
-    const jhUser = { userName: '花子 (中学生コース)', course: 'juniorHigh', missionCount: 2, missions: [] };
-    const { streakUsers } = updateStreaksByCourse({}, [jhUser], '2026-07-13');
-    assert.strictEqual(streakUsers['花子 (中学生コース)'].streak, 0, '2講座では+1されない');
-  });
-
-  it('入力の streakUsers を破壊しない', () => {
-    const input = {};
-    const elemUser = { userName: '太郎 (小学生コース)', course: 'elementary', missionCount: 4, missions: [] };
-    updateStreaksByCourse(input, [elemUser], '2026-07-13');
-    assert.deepStrictEqual(input, {}, '入力マップは変更されない');
   });
 });
 
