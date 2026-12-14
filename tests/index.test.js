@@ -155,8 +155,7 @@ describe('オーケストレーション (src/index.js)', () => {
         formatStreakInfo: overrides.formatStreakInfo || (() => 'テストストリーク情報'),
         isStudied: overrides.isStudied || (() => false),
         createInitialState: overrides.createInitialState || (() => ({ streak: 0, grace: 1, bonus: 0, lastConfirmedDate: null })),
-        getRequirementForCourse: overrides.getRequirementForCourse || ((course) => course === 'juniorHigh' ? 3 : 4),
-        STREAK_REQUIREMENTS: overrides.STREAK_REQUIREMENTS || { elementaryMissions: 4, juniorHighCourses: 3 }
+        STREAK_REQUIREMENTS: overrides.STREAK_REQUIREMENTS || { elementaryMissions: 4 }
       }
     };
 
@@ -327,13 +326,12 @@ describe('オーケストレーション (src/index.js)', () => {
       assert.strictEqual(saveStreakCalls.length, 0, '夜通知はsaveStreakDataを呼ばない');
     });
 
-    it('正常系: 夜通知は当日学習判定にコース別しきい値を使い、警告閾値も渡す', async () => {
+    it('正常系: 夜通知は当日学習判定に小学生コースしきい値を使い、警告閾値も渡す', async () => {
       let capturedIsStudiedOptions;
       let capturedFormatOptions;
       setupMocks({
         // 未達(false)にして送信経路を通す(全員達成だと送信スキップされ警告閾値を検証できない)
         isStudied: (user, options) => { capturedIsStudiedOptions = options; return false; },
-        getRequirementForCourse: (course) => course === 'juniorHigh' ? 3 : 4,
         formatDetailedMessage: (currentData, options) => {
           capturedFormatOptions = options;
           return 'テスト詳細メッセージ';
@@ -342,15 +340,12 @@ describe('オーケストレーション (src/index.js)', () => {
 
       await mainModule.main();
 
-      // デフォルトの太郎は course 未設定 → elementary 扱い → 4
       assert.deepStrictEqual(
         capturedIsStudiedOptions,
         { minCompletedMissions: 4 },
         '当日暫定判定に elementary しきい値(4)が渡ること'
       );
-      assert.ok(capturedFormatOptions.missionWarningThresholds, 'missionWarningThresholds が渡ること');
-      assert.strictEqual(capturedFormatOptions.missionWarningThresholds.elementary, 4);
-      assert.strictEqual(capturedFormatOptions.missionWarningThresholds.juniorHigh, 3);
+      assert.strictEqual(capturedFormatOptions.missionWarningThreshold, 4);
     });
 
     it('正常系: 全ユーザーがストリーク要件達成済みの日はDiscordのみに送る(LINE送信数節約)', async () => {
@@ -747,10 +742,10 @@ describe('オーケストレーション (src/index.js)', () => {
 
       assert.strictEqual(capturedOptions.showStudyTime, false, '勉強時間を出さないこと');
       assert.strictEqual(capturedOptions.missionWarningStyle, 'today', '当日向けの警告文言を使うこと');
-      assert.deepStrictEqual(
-        capturedOptions.missionWarningThresholds,
-        { elementary: 4, juniorHigh: 3 },
-        'コース別しきい値は従来どおり渡すこと'
+      assert.strictEqual(
+        capturedOptions.missionWarningThreshold,
+        4,
+        '小学生コースのしきい値(4)が渡ること'
       );
     });
 

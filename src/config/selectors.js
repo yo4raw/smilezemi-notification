@@ -26,10 +26,7 @@ module.exports = {
     stabilizationDelay: 1000,
 
     // タイムライン日付要素の表示待ち上限
-    timelineDateTimeout: 3000,
-
-    // コース選択画面の再表示待ち上限（旧固定待機 2000ms 以上）
-    courseSelectionAppearTimeout: 5000
+    timelineDateTimeout: 3000
   },
 
   // サイドバー / ユーザー切り替えUIのセレクタと待機設定
@@ -47,6 +44,7 @@ module.exports = {
 
   // コース選択のセレクタ
   // DOM調査日: 2026-01-16
+  // juniorHighSchool は中学生コースを持つユーザーを監視対象外としてスキップする判定に使う
   courseSelection: {
     // ユーザー選択後に表示されるコース選択画面
     juniorHighSchool: 'text="中学生コース"',
@@ -70,19 +68,5 @@ module.exports = {
     scoreNumber: '[class*="scoreNumber__"]',      // 点数タイプ "93"
     correctAnswerCount: '[class*="correctAnswerCount__"]', // 正答数タイプ "9"
     questionCount: '[class*="questionCount__"]'   // 正答数タイプ "/10"
-  },
-
-  // 中学生コース タイムラインのセレクタ
-  // DOM調査日: 2026-04-02 (Playwrightで実サイト調査)
-  // 中学生コースのURL: /study/c/timeline（小学生コースの /study/s/timeline とは別UI）
-  juniorHighTimeline: {
-    dailyRoot: '.dailyRoot__a754V',      // 1日分のブロック
-    dateLabel: '.date__FKSSm',           // 日付 "07/30(木)"
-    studyDateInner: '.studyDateInner__s0Jtj', // 日付の下の勉強時間 "6分"
-    subjectGroup: '.subject__bWHro',     // 教科ごとのグループ
-    subjectName: '.name__TRpmJ',         // 教科名 "数学"
-    course: '.course__KrAEA',            // 講座1件
-    courseName: '.name__nAtRj',          // 講座名 "いろいろな図形"
-    courseResult: '.current__PxOK0'      // 結果 "66%"
   }
 };

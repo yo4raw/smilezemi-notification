@@ -1,6 +1,6 @@
 /**
  * 朝通知 - メイン実行フロー
- * 毎朝 JST 7:00 に両コース(小学生・中学生)の前日学習実績を通知する。
+ * 毎朝 JST 7:00 に小学生コースの前日学習実績を通知する。
  * 前日は確定データのためストリークを確定する(唯一の確定点)。
  */
 
@@ -13,7 +13,7 @@ const { broadcastToAll, getDiscordFailure, LINE_MAX_MESSAGE_LENGTH, DISCORD_MAX_
 const {
   loadStreakData,
   saveStreakData,
-  updateStreaksByCourse,
+  updateStreaks,
   formatStreakInfo,
   STREAK_REQUIREMENTS
 } = require('./streak');
@@ -30,7 +30,7 @@ async function main() {
   const errors = [];
 
   try {
-    console.log('🚀 スマイルゼミ 朝通知(両コース・前日分) 開始');
+    console.log('🚀 スマイルゼミ 朝通知(小学生コース・前日分) 開始');
 
     // 1. 環境変数の読み込みとバリデーション
     console.log('📋 設定を読み込んでいます...');
@@ -77,9 +77,9 @@ async function main() {
     context = loginResult.context;
     console.log('✅ ログインが完了しました');
 
-    // 4. 両コースの前日分データを取得
+    // 4. 小学生コースの前日分データを取得
     const targetDates = getTargetDates(-1);
-    console.log(`🔍 前日(${targetDates.withPadding})の両コースデータを取得しています...`);
+    console.log(`🔍 前日(${targetDates.withPadding})の小学生コースデータを取得しています...`);
     const crawlResult = await getAllUsersDetailedData(page, { dateOffset: -1 });
 
     if (!crawlResult.success) {
@@ -137,11 +137,12 @@ async function main() {
       console.error('❌ ストリークデータを読み込めなかったため、確定処理をスキップします:', streakLoadResult.error);
       errors.push(streakLoadResult.error);
     } else {
-      // 前日は確定データ。コース別しきい値で確定する(小学生4 / 中学生3)
-      const { streakUsers, results } = updateStreaksByCourse(
+      // 前日は確定データ。小学生コースのしきい値(4件)で確定する
+      const { streakUsers, results } = updateStreaks(
         streakLoadResult.data,
         crawlResult.data,
-        targetDates.dateString
+        targetDates.dateString,
+        { minCompletedMissions: STREAK_REQUIREMENTS.elementaryMissions }
       );
 
       streaks = {};
@@ -174,10 +175,7 @@ async function main() {
       showNoStudyWarning: true,
       streaks,
       missionWarningStyle: 'past',
-      missionWarningThresholds: {
-        elementary: STREAK_REQUIREMENTS.elementaryMissions,
-        juniorHigh: STREAK_REQUIREMENTS.juniorHighCourses
-      },
+      missionWarningThreshold: STREAK_REQUIREMENTS.elementaryMissions,
       exemptUserNames
     });
 

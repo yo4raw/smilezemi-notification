@@ -112,15 +112,15 @@ describe('朝通知エントリポイント (src/morning-index.js)', () => {
           callLog.push({ type: 'saveStreakData' });
           return { success: true };
         }),
-        updateStreaksByCourse: overrides.updateStreaksByCourse || (() => {
-          callLog.push({ type: 'updateStreaksByCourse' });
+        updateStreaks: overrides.updateStreaks || ((streakUsers, users, dateString, options) => {
+          callLog.push({ type: 'updateStreaks', options });
           return {
             streakUsers: { 'たろう': { streak: 1, grace: 1, bonus: 0 } },
             results: [{ userName: 'たろう', state: { streak: 1, grace: 1, bonus: 0 }, event: 'none' }]
           };
         }),
         formatStreakInfo: () => 'テストストリーク情報',
-        STREAK_REQUIREMENTS: { elementaryMissions: 4, juniorHighCourses: 3 }
+        STREAK_REQUIREMENTS: { elementaryMissions: 4 }
       }
     };
 
@@ -143,9 +143,13 @@ describe('朝通知エントリポイント (src/morning-index.js)', () => {
     const result = await morningModule.main();
 
     assert.strictEqual(result.exitCode, 0);
-    assert.strictEqual(callLog.filter(c => c.type === 'updateStreaksByCourse').length, 1, '確定処理を行うこと');
+    const updateCalls = callLog.filter(c => c.type === 'updateStreaks');
+    assert.strictEqual(updateCalls.length, 1, '確定処理を行うこと');
+    assert.deepStrictEqual(updateCalls[0].options, { minCompletedMissions: 4 }, '小学生コースのしきい値(4)が渡ること');
     assert.strictEqual(callLog.filter(c => c.type === 'saveStreakData').length, 1, '保存すること');
     assert.strictEqual(callLog.filter(c => c.type === 'broadcastToAll').length, 1, '通知を送ること');
+    const formatCall = callLog.find(c => c.type === 'formatDetailedMessage');
+    assert.strictEqual(formatCall.options.missionWarningThreshold, 4, '未達警告しきい値(4)が渡ること');
   });
 
   it('Turso未初期化のときは確定処理をスキップして通知だけ出す', async () => {
@@ -163,7 +167,7 @@ describe('朝通知エントリポイント (src/morning-index.js)', () => {
     const result = await morningModule.main();
 
     assert.strictEqual(
-      callLog.filter(c => c.type === 'updateStreaksByCourse').length, 0,
+      callLog.filter(c => c.type === 'updateStreaks').length, 0,
       '空データで確定すると連続日数が0にリセットされるためスキップすること'
     );
     assert.strictEqual(
@@ -201,7 +205,7 @@ describe('朝通知エントリポイント (src/morning-index.js)', () => {
     const result = await morningModule.main();
 
     assert.strictEqual(
-      callLog.filter(c => c.type === 'updateStreaksByCourse').length, 0,
+      callLog.filter(c => c.type === 'updateStreaks').length, 0,
       '一時的な障害でも空データで確定してはならない(streak/grace/bonusを上書きしてしまう)'
     );
     assert.strictEqual(
@@ -248,7 +252,7 @@ describe('朝通知エントリポイント (src/morning-index.js)', () => {
 
   it('免除日のユーザーはexemptUserNamesとして渡る', async () => {
     setupMocks({
-      updateStreaksByCourse: () => ({
+      updateStreaks: () => ({
         streakUsers: { 'はなこ': { streak: 5, grace: 3, bonus: 0 } },
         results: [{ userName: 'はなこ', state: { streak: 5, grace: 3, bonus: 0 }, event: 'exempt' }]
       })

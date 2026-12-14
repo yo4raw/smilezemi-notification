@@ -9,12 +9,9 @@ const { loadConfig } = require('./config');
 const { broadcastToAll, getDiscordFailure } = require('./broadcast');
 const { loadStreakData, saveStreakData, settleBonuses } = require('./streak');
 
-// ボーナスポイント1点あたりの金額(円)。コース別に単価が違う。
+// ボーナスポイント1点あたりの金額(円・小学生コース)。
 // 単価を変えるときはここだけを書き換える
-const BONUS_POINT_YEN = {
-  elementary: 30,
-  juniorHigh: 50
-};
+const BONUS_POINT_YEN = 30;
 
 /**
  * 前月の月ラベルを返す(JST基準)
@@ -28,30 +25,13 @@ function getPreviousMonthLabel(now = new Date()) {
 }
 
 /**
- * コースに対応するボーナスポイント単価(円/ポイント)を返す
- *
- * 未設定・未知の値は小学生コース扱いにする。streak_data の course は
- * 任意フィールドで、朝通知が初めて書き込むまでは欠落し得るため、
- * 支給が止まらない側に倒している。
- *
- * @param {'elementary'|'juniorHigh'|undefined} course - ストリーク状態のコース種別
- * @returns {number} 1ポイントあたりの金額(円)
- */
-function toBonusRate(course) {
-  return course === 'juniorHigh'
-    ? BONUS_POINT_YEN.juniorHigh
-    : BONUS_POINT_YEN.elementary;
-}
-
-/**
  * 清算リストを通知メッセージに整形する
  *
- * ポイント数に加えて、コース別単価で換算した金額と全員分の合計を載せる。
+ * ポイント数に加えて、単価で換算した金額と全員分の合計を載せる。
  * 受け取る側がそのまま現金を渡せる状態にするため。
- * コース種別は streak_data に保存された course を使う(表示名にコース名は付かないため)。
- * 設計: docs/superpowers/specs/2026-08-03-monthly-bonus-course-rate-design.md
+ * 中学生コースのユーザーは settleBonuses() で事前に除外される。
  *
- * @param {Array<{userName: string, bonus: number, course?: string}>} settlements
+ * @param {Array<{userName: string, bonus: number}>} settlements
  * @param {string} monthLabel - 例: "7月"
  * @returns {string}
  */
@@ -66,10 +46,9 @@ function formatMonthlyBonusMessage(settlements, monthLabel) {
   let totalYen = 0;
 
   settlements.forEach(settlement => {
-    const rate = toBonusRate(settlement.course);
-    const yen = settlement.bonus * rate;
+    const yen = settlement.bonus * BONUS_POINT_YEN;
     totalYen += yen;
-    lines.push(`👤 ${settlement.userName}: ${settlement.bonus}ポイント × ¥${rate} → ¥${yen.toLocaleString('ja-JP')}`);
+    lines.push(`👤 ${settlement.userName}: ${settlement.bonus}ポイント × ¥${BONUS_POINT_YEN} → ¥${yen.toLocaleString('ja-JP')}`);
   });
 
   lines.push('');

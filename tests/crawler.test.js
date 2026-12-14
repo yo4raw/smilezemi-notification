@@ -197,6 +197,12 @@ describe('クローラーモジュール (src/crawler.js)', () => {
       innerText: mock.fn(async () => currentUserName),
     };
 
+    // ユーザー切り替え後のURL（テストで中学生コース単独ユーザーを再現するために注入可能）
+    const urlByUser = config.urlByUser || {};
+    // ユーザーごとのコース選択画面の表示設定（例: { '太郎さん': { juniorHigh: true, elementary: true } }）
+    const courseSelectionByUser = config.courseSelectionByUser || {};
+    let currentUrl = urlByUser[currentUserName] || config.pageUrl || 'https://smile-zemi.jp/mimamoru-net/ui/study/s/timeline';
+
     const page = {
       locator: mock.fn((selector) => {
         // エラーモード: 全てのlocator操作でエラーをスロー
@@ -232,6 +238,16 @@ describe('クローラーモジュール (src/crawler.js)', () => {
           return createChainableLocator({ visible: false });
         }
 
+        // コース選択画面のボタン（viewport内に配置して可視と判定させる）
+        if (selector === 'text="中学生コース"') {
+          const visible = Boolean(courseSelectionByUser[currentUserName]?.juniorHigh);
+          return createChainableLocator({ visible, box: visible ? { x: 400, y: 300, width: 200, height: 50 } : null });
+        }
+        if (selector === 'text="小学生コース"') {
+          const visible = Boolean(courseSelectionByUser[currentUserName]?.elementary);
+          return createChainableLocator({ visible, box: visible ? { x: 400, y: 400, width: 200, height: 50 } : null });
+        }
+
         // 正規表現パターンによるユーザー名検索 (text=/.*さん$/)
         if (typeof selector === 'string' && selector.includes('さん') && !selector.startsWith('text="')) {
           return createChainableLocator({ elements: userElements });
@@ -242,7 +258,10 @@ describe('クローラーモジュール (src/crawler.js)', () => {
           const name = selector.match(/text="(.+)"/)?.[1];
           if (name && userNames.includes(name)) {
             const sidebarEl = createMockElement(name, { x: 200, y: 300, width: 100, height: 20 });
-            sidebarEl.click = mock.fn(async () => { currentUserName = name; });
+            sidebarEl.click = mock.fn(async () => {
+              currentUserName = name;
+              currentUrl = urlByUser[name] || config.pageUrl || 'https://smile-zemi.jp/mimamoru-net/ui/study/s/timeline';
+            });
             return createChainableLocator({ visible: true, elements: [sidebarEl] });
           }
           return createChainableLocator({ visible: false, elements: [] });
@@ -251,7 +270,7 @@ describe('クローラーモジュール (src/crawler.js)', () => {
         // その他（日付パターン等）
         return createChainableLocator({ elements: [], visible: false });
       }),
-      url: mock.fn(() => config.pageUrl || 'https://smile-zemi.jp/mimamoru-net/ui/study/s/timeline'),
+      url: mock.fn(() => currentUrl),
       waitForTimeout: mock.fn(async () => {}),
       waitForLoadState: mock.fn(async () => {}),
       waitForSelector: mock.fn(async () => null),
@@ -638,104 +657,10 @@ describe('クローラーモジュール (src/crawler.js)', () => {
     }));
   });
 
-  describe('getCourseData() - 中学生コースのタイムライン抽出', () => {
-    const JUNIOR_HIGH_URL = 'https://smile-zemi.jp/mimamoru-net/ui/study/c/timeline';
-
-    /**
-     * 中学生タイムライン用の最小 Locator モック。
-     * texts: セレクタ → first().textContent() の値、children: セレクタ → all() が返す子ノード
-     */
-    function fakeNode({ texts = {}, children = {} } = {}) {
-      return {
-        locator: (selector) => ({
-          first: () => ({ textContent: async () => texts[selector] ?? '' }),
-          all: async () => children[selector] ?? []
-        })
-      };
-    }
-
-    function pageWithDailyRoots(dailyRoots) {
-      const page = createMockPage({ userNames: ['太郎さん'], pageUrl: JUNIOR_HIGH_URL });
-      const originalLocator = page.locator;
-      page.locator = (selector) => selector === '.dailyRoot__a754V'
-        ? { all: async () => dailyRoots }
-        : originalLocator(selector);
-      return page;
-    }
-
-    it('対象日の日ブロックから「教科: 講座名」と%スコアと勉強時間を抽出する', withFixedNow(async () => {
-      const root = fakeNode({
-        texts: { '.date__FKSSm': '07/10(金)', '.studyDateInner__s0Jtj': '1時間30分' },
-        children: {
-          '.subject__bWHro': [fakeNode({
-            texts: { '.name__TRpmJ': '数学' },
-            children: {
-              '.course__KrAEA': [
-                fakeNode({ texts: { '.name__nAtRj': 'いろいろな図形', '.current__PxOK0': '66%' } }),
-                fakeNode({ texts: { '.name__nAtRj': '', '.current__PxOK0': '' } })
-              ]
-            }
-          })]
-        }
-      });
-      const page = pageWithDailyRoots([root]);
-
-      const result = await crawler.getCourseData(page, '太郎さん', '中学生コース', crawler.getTargetDates(0).dateString, 0);
-
-      assert.strictEqual(result.success, true);
-      assert.strictEqual(result.data.course, 'juniorHigh');
-      assert.strictEqual(result.data.userName, '太郎さん (中学生コース)');
-      assert.deepStrictEqual(result.data.studyTime, { hours: 1, minutes: 30 });
-      assert.strictEqual(result.data.studyItemCount, 2);
-      assert.strictEqual(result.data.missionCount, 2, '中学生コースは全行がミッション扱い');
-      assert.strictEqual(result.data.missions[0].name, '数学: いろいろな図形');
-      assert.strictEqual(result.data.missions[0].score, 66);
-      assert.strictEqual(result.data.missions[1].name, '数学', '講座名が空なら教科名だけにする');
-      assert.strictEqual(result.data.missions[1].score, 0);
-      assert.strictEqual(result.data.dataReliable, true);
-    }));
-
-    it('日ブロックはあるが対象日がなければ0件で dataReliable:true(正当な0)', withFixedNow(async () => {
-      const page = pageWithDailyRoots([fakeNode({ texts: { '.date__FKSSm': '07/09(木)' } })]);
-
-      const result = await crawler.getCourseData(page, '太郎さん', '中学生コース', crawler.getTargetDates(0).dateString, 0);
-
-      assert.strictEqual(result.data.studyItemCount, 0);
-      assert.strictEqual(result.data.dataReliable, true);
-    }));
-
-    it('タイムライン取得が例外になったら0件で dataReliable:false になる', withFixedNow(async () => {
-      const page = createMockPage({ userNames: ['太郎さん'], pageUrl: JUNIOR_HIGH_URL });
-      const originalLocator = page.locator;
-      page.locator = (selector) => {
-        if (selector === '.dailyRoot__a754V') {
-          throw new Error('中学生タイムライン取得エラー(テスト用)');
-        }
-        return originalLocator(selector);
-      };
-
-      const result = await crawler.getCourseData(page, '太郎さん', '中学生コース', crawler.getTargetDates(0).dateString, 0);
-
-      assert.strictEqual(result.success, true);
-      assert.strictEqual(result.data.studyItemCount, 0);
-      assert.strictEqual(result.data.missionCount, 0);
-      assert.strictEqual(result.data.dataReliable, false);
-    }));
-
-    it('コース名未指定でも URL が /study/c/ なら中学生コースとして扱い、表示名にコース名を付けない', withFixedNow(async () => {
-      const page = pageWithDailyRoots([]);
-
-      const result = await crawler.getCourseData(page, '太郎さん', null, crawler.getTargetDates(0).dateString, 0);
-
-      assert.strictEqual(result.data.course, 'juniorHigh');
-      assert.strictEqual(result.data.userName, '太郎さん');
-    }));
-  });
-
   // ─── getAllUsersDetailedData テスト ───
 
   describe('getAllUsersDetailedData() - 全ユーザーの巡回', () => {
-    it('全ユーザーを順に切り替えて、コース選択のないユーザーはそのまま取得する', withFixedNow(async () => {
+    it('全ユーザーを順に切り替えて、コース選択のない小学生ユーザーはそのまま取得する', withFixedNow(async () => {
       const elementaryDocument = buildElementaryDocument([
         { dateText: '07/10(金)', minuteText: '15分', rows: [{ name: 'こそあど言葉', isMission: true, score: 93 }] }
       ]);
@@ -749,6 +674,61 @@ describe('クローラーモジュール (src/crawler.js)', () => {
       assert.strictEqual(result.data[1].studyItemCount, 1);
       assert.strictEqual(result.data[1].date, '2026-07-10');
       assert.strictEqual(page.goto.mock.calls.length, 1, '次ユーザーへ切り替える前に小学生タイムラインへ戻ること');
+    }));
+
+    it('中学生コース単独ユーザー(URL /study/c/)は監視対象外としてスキップし、小学生ユーザーのみ返す', withFixedNow(async () => {
+      const elementaryDocument = buildElementaryDocument([
+        { dateText: '07/10(金)', minuteText: '15分', rows: [{ name: 'こそあど言葉', isMission: true, score: 93 }] }
+      ]);
+      const page = createMockPage({
+        userNames: ['太郎さん', '花子さん'],
+        urlByUser: {
+          '太郎さん': 'https://smile-zemi.jp/mimamoru-net/ui/study/c/timeline',
+          '花子さん': 'https://smile-zemi.jp/mimamoru-net/ui/study/s/timeline'
+        },
+        elementaryDocument
+      });
+
+      const result = await crawler.getAllUsersDetailedData(page);
+
+      assert.strictEqual(result.success, true);
+      assert.strictEqual(result.partialFailure, false);
+      assert.deepStrictEqual(result.data.map(user => user.userName), ['花子さん']);
+      assert.strictEqual(page.goto.mock.calls.length, 1, '中学生ユーザーをスキップした後も次ユーザー切替前に小学生タイムラインへ戻ること');
+    }));
+
+    it('コース選択画面で中学生コースを持つユーザー(両コース持ち含む)は監視対象外としてスキップする', withFixedNow(async () => {
+      const elementaryDocument = buildElementaryDocument([
+        { dateText: '07/10(金)', minuteText: '15分', rows: [{ name: 'こそあど言葉', isMission: true, score: 93 }] }
+      ]);
+      const page = createMockPage({
+        userNames: ['太郎さん', '花子さん'],
+        courseSelectionByUser: {
+          '太郎さん': { juniorHigh: true, elementary: true },
+          '花子さん': { juniorHigh: false, elementary: true }
+        },
+        elementaryDocument
+      });
+
+      const result = await crawler.getAllUsersDetailedData(page);
+
+      assert.strictEqual(result.success, true);
+      assert.strictEqual(result.partialFailure, false);
+      assert.deepStrictEqual(result.data.map(user => user.userName), ['花子さん (小学生コース)']);
+    }));
+
+    it('全ユーザーが中学生コースでスキップされた場合も0件で成功を返す', withFixedNow(async () => {
+      const page = createMockPage({
+        userNames: ['太郎さん'],
+        urlByUser: {
+          '太郎さん': 'https://smile-zemi.jp/mimamoru-net/ui/study/c/timeline'
+        }
+      });
+
+      const result = await crawler.getAllUsersDetailedData(page);
+
+      assert.strictEqual(result.success, true);
+      assert.deepStrictEqual(result.data, []);
     }));
 
     it('dateOffset:-1 なら前日分を取得する', withFixedNow(async () => {
@@ -810,23 +790,15 @@ describe('クローラーモジュール (src/crawler.js)', () => {
     });
   });
 
-  describe('isJuniorHighSchool (course 導出の根拠)', () => {
-    it('コース名が中学生コースなら true', () => {
-      assert.strictEqual(crawler.isJuniorHighSchool('中学生コース', null), true);
-    });
-
-    it('コース名が小学生コースなら false', () => {
-      assert.strictEqual(crawler.isJuniorHighSchool('小学生コース', null), false);
-    });
-
-    it('コース名未指定でも URL が /study/c/ なら true', () => {
+  describe('isJuniorHighSchoolUrl (中学生コースのスキップ判定)', () => {
+    it('URL が /study/c/ を含むなら true', () => {
       const fakePage = { url: () => 'https://smile-zemi.jp/mimamoru-net/ui/study/c/timeline' };
-      assert.strictEqual(crawler.isJuniorHighSchool(null, fakePage), true);
+      assert.strictEqual(crawler.isJuniorHighSchoolUrl(fakePage), true);
     });
 
-    it('コース名未指定で URL が /study/s/ なら false', () => {
+    it('URL が /study/s/ なら false', () => {
       const fakePage = { url: () => 'https://smile-zemi.jp/mimamoru-net/ui/study/s/timeline' };
-      assert.strictEqual(crawler.isJuniorHighSchool(null, fakePage), false);
+      assert.strictEqual(crawler.isJuniorHighSchoolUrl(fakePage), false);
     });
   });
 

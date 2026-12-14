@@ -1,6 +1,6 @@
 /**
  * 夜通知 - メイン実行フロー
- * 毎日 JST 20:00 に両コース(小学生・中学生)の当日分を速報として通知する。
+ * 毎日 JST 20:00 に小学生コースの当日分を速報として通知する。
  * ストリークの確定は翌朝の朝通知が行うため、ここでは確定も保存もしない。
  */
 
@@ -10,7 +10,7 @@ const { login } = require('./auth');
 const { getAllUsersDetailedData, getTargetDates, saveErrorScreenshot } = require('./crawler');
 const { formatDetailedMessage, truncateToLimit } = require('./notifier');
 const { broadcastToAll, broadcastToDiscordOnly, getDiscordFailure, LINE_MAX_MESSAGE_LENGTH, DISCORD_MAX_MESSAGE_LENGTH } = require('./broadcast');
-const { isStudied, getRequirementForCourse, loadStreakData } = require('./streak');
+const { isStudied, STREAK_REQUIREMENTS, loadStreakData } = require('./streak');
 
 /**
  * 全員がストリーク要件を達成した日にDiscordへ付ける断り行
@@ -82,7 +82,7 @@ async function main() {
     context = loginResult.context;
     console.log('✅ ログインが完了しました');
 
-    // 4. クローリング（両コースの当日分を速報として取得する）
+    // 4. クローリング（小学生コースの当日分を速報として取得する）
     console.log('🔍 詳細データを取得しています...');
     const crawlResult = await getAllUsersDetailedData(page);
 
@@ -157,7 +157,7 @@ async function main() {
     // 免除日のユーザーは未達に数えない(免除日のためにLINEを消費しない)
     const hasUnqualifiedUser = currentData.some(user =>
       !exemptUserNames.includes(user.userName) &&
-      !isStudied(user, { minCompletedMissions: getRequirementForCourse(user.course) })
+      !isStudied(user, { minCompletedMissions: STREAK_REQUIREMENTS.elementaryMissions })
     );
 
     // 6. 通知メッセージの組み立て
@@ -165,10 +165,7 @@ async function main() {
     const message = formatDetailedMessage(currentData, {
       showStudyTime: false,
       missionWarningStyle: 'today',
-      missionWarningThresholds: {
-        elementary: getRequirementForCourse('elementary'),
-        juniorHigh: getRequirementForCourse('juniorHigh')
-      },
+      missionWarningThreshold: STREAK_REQUIREMENTS.elementaryMissions,
       exemptUserNames,
       showExemptNotice: true
     });
