@@ -74,7 +74,13 @@ jobs:
           target=$(TZ=Asia/Tokyo date -d "today ${{ inputs.target-time }}" +%s)
           now=$(date +%s)
           wait_sec=$(( target - now ))
-          if [ "$wait_sec" -gt 0 ]; then
+          # GitHub Actions のジョブ上限(6時間)を超える長時間待機は日付またぎ等の異常なので
+          # 無音タイムアウト死せず即エラーにする
+          max_wait_sec=19800
+          if [ "$wait_sec" -gt "$max_wait_sec" ]; then
+            echo "❌ 待機時間が上限を超えています (${wait_sec} 秒 > ${max_wait_sec} 秒)。cron遅延による日付またぎの可能性があります"
+            exit 1
+          elif [ "$wait_sec" -gt 0 ]; then
             echo "JST ${{ inputs.target-time }} まで ${wait_sec} 秒待機します"
             sleep "$wait_sec"
           else

@@ -1,23 +1,93 @@
 name: スマイルゼミ クローラー
-# 両コース(小学生・中学生)の当日速報を夜間に通知。ストリークは確定・保存しない。
+# 小学生コースの当日速報を夜間に通知。ストリークは確定・保存しない。
 
 on:
-  # 毎日 UTC 06:17 (JST 15:17) に起動し、run-in-docker.yml 内で JST 20:00 まで待機してから実行する。
-  # 毎時0分は混雑のため遅延が最大化しやすく、意図的に避けている。
+  # GitHub Actions の schedule は数時間〜十数時間遅延することがあり、1本だけだと
+  # JST 0:00 をまたいで翌日扱いになり「当日 20:00 まで13〜19時間待機→タイムアウト」で
+  # 通知が停止する。4時間おきに起動し、JST 15:00〜23:30 の実行窓に着弾した最初の1回だけ
+  # JST 20:00 まで待機(過ぎている場合は即実行)することで、遅延量によらず当日1回を確実に届ける。
+  # 毎時0分は混雑で遅延が最大化しやすいため、意図的に :17 分にずらしている。
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 2 * * *'   # UTC 02:17 (JST 11:17)
+    - cron: '17 6 * * *'   # UTC 06:17 (JST 15:17)
+    - cron: '17 10 * * *'  # UTC 10:17 (JST 19:17)
+    - cron: '17 14 * * *'  # UTC 14:17 (JST 23:17)
+    - cron: '17 18 * * *'  # UTC 18:17 (JST 03:17)
+    - cron: '17 22 * * *'  # UTC 22:17 (JST 07:17)
 
   workflow_dispatch:
 
+# schedule 実行同士を直列化し、複数スロットが同時待機して二重送信になるのを防ぐ。
+# workflow_dispatch は別グループにして、待機中の schedule を待たずに即実行できるようにする。
+concurrency:
+  group: night-crawler-${{ github.event_name }}
+  cancel-in-progress: false
+
 jobs:
+  schedule-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.guard.outputs.run }}
+    steps:
+      - name: JST実行窓と当日重複ガード
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "手動実行のためガードをスキップします"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          today_jst=$(TZ=Asia/Tokyo date +%Y-%m-%d)
+          now_hhmm=$(TZ=Asia/Tokyo date +%H%M)
+          now_num=$((10#$now_hhmm))
+
+          # JST 15:00〜23:30 の間だけ実行対象にする(最大待機 5時間、日付またぎ防止)
+          if [ "$now_num" -lt 1500 ] || [ "$now_num" -ge 2330 ]; then
+            echo "JST実行窓(15:00〜23:30)外のためスキップします (現在 JST ${now_hhmm})"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 本日(JST)すでに schedule 実行で crawl / run が成功していればスキップする
+          run_ids=$(gh api "repos/${{ github.repository }}/actions/workflows/crawler.yml/runs?event=schedule&status=completed&per_page=15" \
+            --jq '.workflow_runs[] | select(.conclusion == "success") | .id')
+
+          for id in $run_ids; do
+            completed_at=$(gh api "repos/${{ github.repository }}/actions/runs/${id}/jobs" \
+              --jq '.jobs[] | select(.name == "crawl / run" and .conclusion == "success") | .completed_at' | head -n 1)
+            if [ -z "$completed_at" ]; then
+              continue
+            fi
+            completed_jst=$(TZ=Asia/Tokyo date -d "$completed_at" +%Y-%m-%d)
+            if [ "$completed_jst" = "$today_jst" ]; then
+              echo "本日(${today_jst})の夜通知は既に実行済みのためスキップします (run: ${id}, 完了: ${completed_at})"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$completed_jst" \< "$today_jst" ]; then
+              break
+            fi
+          done
+
+          echo "JST実行窓内(${now_hhmm})かつ本日未実行のため実行します"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
   crawl:
+    needs: schedule-guard
+    if: needs.schedule-guard.outputs.run == 'true'
     uses: ./.github/workflows/run-in-docker.yml
     with:
       # --exit-code-from でコンテナのexit codeをジョブに伝搬する
       command: docker compose up --exit-code-from crawler
       target-time: '20:00'
       wait: ${{ github.event_name == 'schedule' }}
-      # JST 20:00 までの最大待機 約283分 + ビルド/実行時間の余裕
-      timeout-minutes: 320
+      # JST 15:00〜20:00 の最大待機 300分 + ビルド/実行時間の余裕
+      timeout-minutes: 330
       screenshot-artifact: screenshots
     secrets: inherit
